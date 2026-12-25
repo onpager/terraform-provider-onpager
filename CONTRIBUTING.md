@@ -336,6 +336,12 @@ send, preview or direct database operation is part of these tests.
 
 Additional fixtures and opt-in coverage:
 
+- Set `ONPAGER_ACC_AGENT_TEAM_ID` to an active disposable team UUID for
+  `TestAccAgentConfiguration`. Grant `agent.global.configure` and grant
+  `agent.manage` on that team. The test uses unique server and scenario names,
+  synthetic credentials and reserved endpoints. It tests protected publication,
+  import, rotation, drift and retirement without calling a model or MCP server.
+  Disabled server and scenario records remain after cleanup.
 - Team responder-policy and guard-policy acceptance uses fresh test-owned teams,
   explicit read/publish grants, an existing active user fixture and an owned
   user/wait escalation chain. It covers both importance slots, source-chain

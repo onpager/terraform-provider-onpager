@@ -197,7 +197,8 @@ def main():
             validate_links(rendered)
             run(tool + ["validate", "--provider-dir", str(stage), "--provider-name", "onpager",
                         "--providers-schema", str(schema)], ROOT, env, log)
-            example_dirs = [ROOT / "examples/provider", ROOT / "examples/team-configuration"]
+            example_dirs = [ROOT / "examples/provider", ROOT / "examples/team-configuration",
+                            ROOT / "examples/agent-configuration"]
             example_dirs.extend(ROOT / "examples/resources" / name for name in resources)
             example_dirs.extend(ROOT / "examples/data-sources" / name for name in data_sources)
             for example in example_dirs:

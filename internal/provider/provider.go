@@ -128,6 +128,8 @@ func (*OnPagerProvider) Resources(context.Context) []func() resource.Resource {
 		NewRoutingSettingsResource,
 		NewTeamResponderPolicyResource,
 		NewTeamResponderGuardPolicyResource,
+		NewAgentMCPServerResource, NewAgentProfileResource,
+		NewAgentScenarioResource, NewTeamAgentScenarioOverrideResource,
 	}
 }
 

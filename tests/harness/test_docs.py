@@ -149,6 +149,7 @@ class DocumentationHarnessTests(unittest.TestCase):
             (root / ".harness/terraform.tfrc").write_text("# Local override\n")
             (root / "examples/provider").mkdir(parents=True)
             (root / "examples/team-configuration").mkdir()
+            (root / "examples/agent-configuration").mkdir()
             (root / "templates").mkdir()
             binary = short_temp / "bin"
             binary.mkdir()
@@ -189,7 +190,7 @@ elif "validate" not in sys.argv:
             with mock.patch.object(docs, "ROOT", root), mock.patch.object(sys, "argv", ["docs.py", "generate"]), mock.patch.dict(os.environ, environment):
                 with mock.patch("sys.stdout", new_callable=io.StringIO) as output:
                     docs.main()
-            self.assertIn("0 resources, 0 data sources, 2 validated examples", output.getvalue())
+            self.assertIn("0 resources, 0 data sources, 3 validated examples", output.getvalue())
             self.assertEqual((root / "docs/index.md").read_text(), "Provider\n")
             self.assertEqual(list((root / ".harness").glob("docs-*")), [])
 
@@ -202,6 +203,9 @@ elif "validate" not in sys.argv:
             (root / "examples/provider/provider.tf").write_text("# Provider\n")
             composed = root / "examples/team-configuration"
             composed.mkdir()
+            agent = root / "examples/agent-configuration"
+            agent.mkdir()
+            (agent / "main.tf").write_text("# Composed investigation settings\n")
             for filename in ("main.tf", "variables.tf", "outputs.tf", "terraform.tf", "providers.tf"):
                 (composed / filename).write_text("# Composed configuration\n")
             (root / ".harness").mkdir()
@@ -248,7 +252,7 @@ elif "validate" not in sys.argv:
             environment = {"PATH": str(binary) + os.pathsep + os.environ.get("PATH", ""),
                            "TEST_SCHEMA": str(schema), "TEST_VALIDATIONS": str(validations)}
             with mock.patch.object(docs, "ROOT", root), mock.patch.object(sys, "argv", ["docs.py", "generate"]), mock.patch.dict(os.environ, environment):
-                for example in (composed, root / "examples/data-sources/onpager_user"):
+                for example in (composed, agent, root / "examples/data-sources/onpager_user"):
                     invalid = example / "invalid"
                     invalid.touch()
                     with self.assertRaisesRegex(ValueError, "Invalid example: " + example.name):
@@ -258,9 +262,9 @@ elif "validate" not in sys.argv:
                 validations.write_text("")
                 with mock.patch("sys.stdout", new_callable=io.StringIO) as output:
                     docs.main()
-                self.assertIn("1 resources, 1 data sources, 4 validated examples", output.getvalue())
+                self.assertIn("1 resources, 1 data sources, 5 validated examples", output.getvalue())
             self.assertEqual(validations.read_text().splitlines(), [
-                str(root / "examples/provider"), str(root / "examples/team-configuration"),
+                str(root / "examples/provider"), str(root / "examples/team-configuration"), str(agent),
                 str(root / "examples/resources/onpager_team"), str(root / "examples/data-sources/onpager_user")
             ])
 

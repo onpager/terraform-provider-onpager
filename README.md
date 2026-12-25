@@ -60,9 +60,14 @@ configuration, Vault integration and timezone semantics.
 - [Data source reference](docs/data-sources)
 - [Examples](examples)
 
-The provider includes 44 resources and seven data sources. Reference schemas are
+The provider includes 48 resources and seven data sources. Reference schemas are
 built from the provider with `tfplugindocs`; templates contain lifecycle,
 permissions and import contracts.
+
+[Investigation settings](docs/guides/investigations.md) connect shared MCP
+servers, agent profiles, scenarios and team instructions. The
+[combined example](examples/agent-configuration) uses write-only credentials
+and limits the profile to one approved history tool.
 
 [Local users](docs/resources/user.md) support creation with a write-only initial
 password, metadata updates, activation and UUID import. Destroy deactivates the

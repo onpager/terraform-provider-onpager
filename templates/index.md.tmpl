@@ -10,7 +10,8 @@ description: |-
 The OnPager provider manages configuration through the Control API. It supports
 teams, services, memberships, integrations, routing, escalation, delivery catalog
 bindings, schedules, work calendars, local users, identity and access configuration,
-notification templates, outgoing webhooks, suppression and enrichment.
+notification templates, outgoing webhooks, suppression, enrichment and
+[investigation settings](guides/investigations.md).
 [User notification defaults](resources/user_notification_defaults.md) configure
 the tenant template for personal contacts and notification policies. Control
 applies eligible sections when creating users and granting individual access.
@@ -52,6 +53,7 @@ absolute instants. An omitted timezone leaves the API actor's default unchanged.
 - [Getting started](guides/getting-started.md): provider setup and team configuration.
 - [Authentication](guides/authentication.md): credentials, native grants and request timezone.
 - [Lifecycle and state](guides/lifecycle.md): ownership, import, concurrency and destroy.
+- [Investigation settings](guides/investigations.md) connect an agent profile to an MCP server and team scenarios.
 - [Suppression and enrichment](guides/suppression-enrichment.md): configuration boundaries and dependencies.
 - [Glossary](guides/glossary.md): Terraform and OnPager terminology.
 
