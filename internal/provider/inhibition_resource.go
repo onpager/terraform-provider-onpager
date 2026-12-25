@@ -10,6 +10,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/booldefault"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/int64default"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/onpager/terraform-provider-onpager/internal/client"
@@ -22,6 +23,7 @@ type inhibitionRuleModel struct {
 	SourceExpression     types.String `tfsdk:"source_expression"`
 	TargetExpression     types.String `tfsdk:"target_expression"`
 	Matchers             types.Set    `tfsdk:"matchers"`
+	SourceWaitSeconds    types.Int64  `tfsdk:"source_wait_seconds"`
 	ResolvedTargetAction types.String `tfsdk:"resolved_target_action"`
 	Enabled              types.Bool   `tfsdk:"enabled"`
 	Revision             types.Int64  `tfsdk:"revision"`
@@ -51,6 +53,7 @@ func (*inhibitionRuleResource) Schema(_ context.Context, _ resource.SchemaReques
 			"source": text("Exact source label key: 1–256 UTF-8 bytes without NUL. Required and non-null. Whitespace, dots and slashes are literal and preserved; this is not a JSON path.", 256, true),
 			"target": text("Exact target label key: 1–256 UTF-8 bytes without NUL. Required and non-null. Whitespace, dots and slashes are literal and preserved; this is not a JSON path.", 256, true),
 		}}},
+		"source_wait_seconds":    schema.Int64Attribute{Optional: true, Computed: true, Default: int64default.StaticInt64(0), Validators: []validator.Int64{integerRange{0, 3600}}, MarkdownDescription: "Seconds to wait for a matching source before automatic escalation of a target. Use 0 through 3600. Omission, null, and zero disable the wait."},
 		"resolved_target_action": schema.StringAttribute{Required: true, MarkdownDescription: "Action for a resolved target: `release` or `keep`. Required without a default; null and empty values are invalid. Existing holds retain their captured policy after later edits or deletion.", Validators: []validator.String{enumRule{"release", "keep"}}},
 		"enabled":                schema.BoolAttribute{Optional: true, Computed: true, Default: booldefault.StaticBool(true), MarkdownDescription: "Desired enabled state, default `true`. Omitted/null selects the default. Explicit `false` is stored atomically with content during creation and updates; disabled rules remain directly readable and retain history. Updating to false requires the native disable grant in addition to update; disabled creation uses create authority. The provider never temporarily enables a disabled rule."},
 		"revision":               schema.Int64Attribute{Computed: true, MarkdownDescription: "This rule's positive configuration revision, used as the strong numeric If-Match value for PUT and DELETE. Conflicts retain state and require a fresh plan; the provider never substitutes a newer revision automatically."},
@@ -97,15 +100,15 @@ func (v inhibitionMatcherCountRule) ValidateSet(ctx context.Context, req validat
 }
 func inhibitionInput(ctx context.Context, p inhibitionRuleModel) (client.InhibitionInput, diag.Diagnostics) {
 	var d diag.Diagnostics
-	in := client.InhibitionInput{Name: p.Name.ValueString(), SourceExpression: p.SourceExpression.ValueString(), TargetExpression: p.TargetExpression.ValueString(), ResolvedTargetAction: p.ResolvedTargetAction.ValueString(), Enabled: p.Enabled.ValueBool()}
+	in := client.InhibitionInput{Name: p.Name.ValueString(), SourceExpression: p.SourceExpression.ValueString(), TargetExpression: p.TargetExpression.ValueString(), SourceWaitSeconds: p.SourceWaitSeconds.ValueInt64(), ResolvedTargetAction: p.ResolvedTargetAction.ValueString(), Enabled: p.Enabled.ValueBool()}
 	for _, v := range []types.String{p.Name, p.SourceExpression, p.TargetExpression, p.ResolvedTargetAction} {
 		if v.IsNull() || v.IsUnknown() {
 			d.AddError("Unknown inhibition configuration", "Name, source/target expressions and resolved_target_action must be known and non-null before apply.")
 			return in, d
 		}
 	}
-	if p.Enabled.IsNull() || p.Enabled.IsUnknown() || p.Matchers.IsNull() || p.Matchers.IsUnknown() {
-		d.AddError("Unknown inhibition configuration", "enabled and the complete matcher set must be known and non-null before apply.")
+	if p.SourceWaitSeconds.IsNull() || p.SourceWaitSeconds.IsUnknown() || p.Enabled.IsNull() || p.Enabled.IsUnknown() || p.Matchers.IsNull() || p.Matchers.IsUnknown() {
+		d.AddError("Unknown inhibition configuration", "source_wait_seconds, enabled, and the complete matcher set must be known and non-null before apply.")
 		return in, d
 	}
 	var pairs []inhibitionMatcherModel
@@ -126,7 +129,7 @@ func inhibitionInput(ctx context.Context, p inhibitionRuleModel) (client.Inhibit
 	return in, d
 }
 func inhibitionState(ctx context.Context, v client.InhibitionRule) (inhibitionRuleModel, diag.Diagnostics) {
-	out := inhibitionRuleModel{ID: types.StringValue(v.ID), Name: types.StringValue(v.Name), SourceExpression: types.StringValue(v.SourceExpression), TargetExpression: types.StringValue(v.TargetExpression), ResolvedTargetAction: types.StringValue(v.ResolvedTargetAction), Enabled: types.BoolValue(v.Enabled), Revision: types.Int64Value(v.Revision), IndexState: types.StringValue(v.IndexState)}
+	out := inhibitionRuleModel{ID: types.StringValue(v.ID), Name: types.StringValue(v.Name), SourceExpression: types.StringValue(v.SourceExpression), TargetExpression: types.StringValue(v.TargetExpression), SourceWaitSeconds: types.Int64Value(v.SourceWaitSeconds), ResolvedTargetAction: types.StringValue(v.ResolvedTargetAction), Enabled: types.BoolValue(v.Enabled), Revision: types.Int64Value(v.Revision), IndexState: types.StringValue(v.IndexState)}
 	pairs := make([]inhibitionMatcherModel, 0, len(v.Matchers))
 	for _, pair := range v.Matchers {
 		pairs = append(pairs, inhibitionMatcherModel{Source: types.StringValue(pair.Source), Target: types.StringValue(pair.Target)})
@@ -136,7 +139,7 @@ func inhibitionState(ctx context.Context, v client.InhibitionRule) (inhibitionRu
 	return out, d
 }
 func inhibitionIntentEqual(a, b inhibitionRuleModel) bool {
-	return a.Name.Equal(b.Name) && a.SourceExpression.Equal(b.SourceExpression) && a.TargetExpression.Equal(b.TargetExpression) && a.Matchers.Equal(b.Matchers) && a.ResolvedTargetAction.Equal(b.ResolvedTargetAction) && a.Enabled.Equal(b.Enabled)
+	return a.SourceWaitSeconds.Equal(b.SourceWaitSeconds) && a.Name.Equal(b.Name) && a.SourceExpression.Equal(b.SourceExpression) && a.TargetExpression.Equal(b.TargetExpression) && a.Matchers.Equal(b.Matchers) && a.ResolvedTargetAction.Equal(b.ResolvedTargetAction) && a.Enabled.Equal(b.Enabled)
 }
 func inhibitionPartial(p inhibitionRuleModel, id string, revision int64) inhibitionRuleModel {
 	p.ID = types.StringValue(id)

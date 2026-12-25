@@ -48,14 +48,15 @@ func (*userNotificationDefaultsResource) Schema(_ context.Context, _ resource.Sc
 		"enabled":  schema.BoolAttribute{Required: true, MarkdownDescription: "Whether OnPager applies the template to eligible users. Enabling a populated template also schedules updates to inherited sections for existing users. Disabling it preserves the template content and existing personal settings."},
 		"contacts": schema.ListNestedAttribute{Required: true, MarkdownDescription: "Complete list of contact slots. Use an empty list to configure no contacts. Each slot and delivery channel may appear once.", NestedObject: schema.NestedAttributeObject{Attributes: map[string]schema.Attribute{
 			"id":                   uuidAttribute("Stable slot UUID chosen for this template. Policy notify steps reference this ID."),
-			"channel_id":           uuidAttribute("Known enabled, globally available delivery-channel UUID. A webhook's channel UUID is distinct from its webhook UUID."),
+			"channel_id":           uuidAttribute("Known enabled, globally available delivery-channel UUID. For an enabled tenant notification webhook, use `onpager_outgoing_webhook.example.channel_id`. Personal webhook contacts use the definition's `id`."),
 			"display_name":         schema.StringAttribute{Required: true, MarkdownDescription: "Contact label from 1 through 200 Unicode characters, without surrounding whitespace.", Validators: []validator.String{stringRule{}}},
 			"require_verification": schema.BoolAttribute{Optional: true, Computed: true, Default: booldefault.StaticBool(true), MarkdownDescription: "Whether enrollment requires verification. Omission or null defaults to true. False requires a channel supporting automatic verification. Telegram and Discord require true in the template. An authorized administrator can separately confirm a known bot recipient."},
 			"lookup_attribute":     schema.StringAttribute{Optional: true, Computed: true, Default: stringdefault.StaticString(""), MarkdownDescription: "Identity attribute used to resolve the recipient, such as `email` or `preferred_username`, when supported by the channel. Omission, null and an empty string select no lookup attribute. Channels offering lookup attributes require an explicit supported value."},
 		}}},
-		"policies": schema.SingleNestedAttribute{Required: true, MarkdownDescription: "Both complete personal notification policy templates. Each policy is required and may be unconfigured or explicitly empty.", Attributes: map[string]schema.Attribute{
+		"policies": schema.SingleNestedAttribute{Required: true, MarkdownDescription: "All three personal notification policy templates. Each policy is required and may be unconfigured or explicitly empty.", Attributes: map[string]schema.Attribute{
 			"default":   notificationDefaultPolicySchema("Template for default-importance notifications."),
 			"important": notificationDefaultPolicySchema("Template for important notifications."),
+			"disaster":  notificationDefaultPolicySchema("Template for disaster notifications. Supply configured = false with steps = [] to leave it unconfigured."),
 		}},
 	}}
 }

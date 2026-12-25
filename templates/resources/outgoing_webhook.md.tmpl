@@ -24,6 +24,12 @@ Use a [user webhook contact](user_webhook_contact.md) to bind personal recipient
 values to a `notification` definition. For an `escalation` definition, reference
 its UUID in a `notify_webhook` step of an [escalation chain](escalation_chain.md).
 
+Use the computed `channel_id` as a contact slot's channel in
+[user notification defaults](user_notification_defaults.md) when this webhook
+is enabled and has purpose `notification`. The definition's `id` identifies
+the webhook for personal contacts and escalation steps. Refresh and import
+read both UUIDs from the same webhook endpoint.
+
 ## Import
 
 Import using `webhook_uuid`. Import reads the exact tenant-scoped URL, including

@@ -40,6 +40,8 @@ resource "onpager_voice_provider" "test" {
   base_url = %q
   call_campaign_id = %q
   verification_campaign_id = "tfacc-passive-verification"
+  requests_per_second = 7
+  quota_group = "0e38e54f-37d1-4999-8219-2bb427223555"
  }
  secrets = { public_key = { action = "replace", value = "tfacc-synthetic-public-key" } }
 }
@@ -62,7 +64,7 @@ resource "onpager_voice_provider" "test" {
 		}
 		return nil
 	}, Steps: []resource.TestStep{
-		{Config: config(false), Check: resource.ComposeTestCheckFunc(capture, resource.TestCheckResourceAttr("onpager_voice_provider.test", "enabled", "false"), resource.TestCheckResourceAttr("onpager_voice_provider.test", "runtime_status", "disabled"), resource.TestCheckResourceAttr("onpager_voice_provider.test", "configuration.max_text_runes", "500"))},
+		{Config: config(false), Check: resource.ComposeTestCheckFunc(capture, resource.TestCheckResourceAttr("onpager_voice_provider.test", "enabled", "false"), resource.TestCheckResourceAttr("onpager_voice_provider.test", "runtime_status", "disabled"), resource.TestCheckResourceAttr("onpager_voice_provider.test", "configuration.max_text_runes", "500"), resource.TestCheckResourceAttr("onpager_voice_provider.test", "configuration.requests_per_second", "7"), resource.TestCheckResourceAttr("onpager_voice_provider.test", "configuration.quota_group", "0e38e54f-37d1-4999-8219-2bb427223555"))},
 		{ResourceName: "onpager_voice_provider.test", ImportState: true, ImportStateVerify: true, ImportStateVerifyIgnore: []string{"secrets"}},
 		{Config: config(true), Check: resource.TestCheckResourceAttr("onpager_voice_provider.test", "display_name", prefix+"-updated")},
 		{Config: config(true), PlanOnly: true},
@@ -72,6 +74,8 @@ resource "onpager_voice_provider" "test" {
 				t.Fatal(err)
 			}
 			v.Configuration.BaseURL = "http://drift.invalid/v1/phones"
+			v.Configuration.RequestsPerSecond = 4
+			v.Configuration.QuotaGroup = ""
 			_, err = c.UpdateVoiceProvider(t.Context(), id, client.VoiceProviderInput{DisplayName: prefix + "-drift", Enabled: false, Visibility: v.Visibility, Configuration: v.Configuration, TeamIDs: v.TeamIDs})
 			if err != nil {
 				t.Fatal(err)

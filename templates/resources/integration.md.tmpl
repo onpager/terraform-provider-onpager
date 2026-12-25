@@ -23,7 +23,7 @@ description: |-
 ## Import
 
 Import using the integration UUID. Import cannot recover the one-time webhook
-token or saved polling credentials.
+token, Grafana OnCall URL, Sentry client secret or saved polling credentials.
 
 {{- if .HasImportIDConfig }}
 
@@ -41,8 +41,8 @@ Or use the CLI:
 ## Lifecycle
 
 The API supplies the Ingress webhook path and any public URL; the provider does
-not derive Ingress from the Control endpoint. Only Alertmanager integrations
-support polling. Enabling polling schedules backend requests to the configured
+not derive Ingress from the Control endpoint. Alertmanager and Prometheus/vmalert support
+polling. Receiver filters and route schedules apply only to Alertmanager. Enabling polling schedules backend requests to the configured
 endpoint; Terraform operations do not execute polls or rotate tokens.
 
 Removing `polling` disables polling while the API retains its settings. An
@@ -61,8 +61,10 @@ unsupported. Only confirmed absence removes state during refresh.
 
 ## Secrets
 
-The webhook token is returned once on create and retained across refresh and
-updates. Import cannot recover it. Null polling secrets preserve saved
+Sentry uses a client secret instead of a generated token. It can be supplied
+at creation or later. Omitting the secret preserves the server credential.
+Other sources return a token once on create. Grafana OnCall also returns a
+formatted secret URL or path once. Both survive refresh and updates. Import cannot recover it. Null polling secrets preserve saved
 credentials; an explicit empty Basic password replaces it with an empty value.
 
 Webhook tokens, polling credentials and configuration persist in Terraform
@@ -73,4 +75,5 @@ Authenticated polling requires the backend credential keyring to be configured.
 
 Requires tenant grants `integrations.create`, `integrations.read`,
 `integrations.update`, `integrations.disable` when disabling, and
-`integrations.delete` for destroy.
+`integrations.delete` for destroy. Changing a Sentry client secret requires
+`integration_tokens.rotate` in addition to `integrations.update`.

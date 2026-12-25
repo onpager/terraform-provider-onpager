@@ -23,7 +23,8 @@ description: |-
 ## Import
 
 Import using `team_uuid/calendar_uuid/entry_uuid`. Import reads the exact scoped
-entry and adopts explicit-offset API timestamps.
+entry declaration, including the parent zone. Absolute timestamps are
+imported in UTC.
 
 {{- if .HasImportIDConfig }}
 
@@ -40,48 +41,53 @@ Or use the CLI:
 
 ## Lifecycle
 
-Supply only fields applicable to the selected `rule_type`; omit other fields or
+Supply only fields applicable to the selected `rule_type`. Omit other fields or
 set them to null. Explicit empty and zero values still count as supplied and are
 rejected when they belong to another rule type.
 
 Each entry has its own UUID and numeric revision. Creation requires no parent
-revision; updates replace the entry using its own revision. Sibling entries,
+revision. Updates replace the entry using its own revision. Sibling entries,
 calendar settings and schedules are managed separately. Conflicts retain state
 and require a new plan.
 
 Destroy deletes the entry, including authorized cleanup under an inactive team.
-Archiving the parent calendar retains its other entries. Confirmed `404
-not_found` removes state; authorization, transport and conflict errors retain
-it.
+Delete managed entries before archiving the parent. Archived calendars retain
+readable entries and reject further entry changes or deletion. A confirmed
+`404 not_found` removes state. Authorization, transport and conflict errors
+retain it.
 
-## Dates, recurring clocks and timezone
+## Dates and clocks
 
-Date-only values identify UTC source dates. Date ranges and recurring date
-bounds are inclusive; timestamp intervals have an exclusive end.
+Set `calendar_zone` to the current zone of the parent. When Terraform
+manages both resources, reference the parent directly.
 
-Recurring `clock` objects declare `reference_date` and a `windows` set. Weekly
-clocks use fixed UTC source Monday `2024-01-01`; yearly clocks use the selected
-month and day in leap year 2024, including `2024-02-29`. Supply one to seven
-whole-second windows covering the selected source days. The API must resolve
-them to a uniform UTC clock and duration that fits each source UTC day. Local
-display dates can differ from the selected UTC weekday or yearly date. An
-omitted or null clock means the full UTC day. Reads use this fixed projection.
+```hcl
+calendar_id   = onpager_work_calendar.example.id
+calendar_zone = onpager_work_calendar.example.calendar_zone
+```
 
-Datetime interval endpoints and recurring clock windows accept local
-`YYYY-MM-DDTHH:mm:ss` values or explicit-offset RFC3339 instants. Datetime
-intervals allow up to six fractional digits; recurring clocks use whole seconds.
-Input is sent unchanged. The API resolves local values in the provider request
-timezone, stores UTC, returns offset timestamps and rejects DST ambiguity or
-gaps. Explicit offsets identify absolute instants.
+OnPager checks the expected zone on every create and update. A concurrent
+change to the parent's zone returns `409 calendar_zone_mismatch` even with a
+current entry revision. Refresh the parent and review the local hours before
+applying a new plan. The provider request timezone does not affect the rule.
 
-State preserves configured strings and precision while authoritative server
-instants remain equivalent. Private timestamp bindings detect real drift across
-request-zone changes; configured strings and bindings persist in Terraform
-state. Import adopts explicit-offset API values. Changing an explicit provider
-`timezone` plans an update through computed `request_timezone` for local inputs;
-apply reinterprets those strings in the new zone. Refresh preserves stored
-instants. Omitted provider timezone follows the API actor's default without
-explicit zone tracking.
+| Rule type | Required selectors | Optional fields |
+| --- | --- | --- |
+| `date` | `start_date` | None |
+| `date_range` | `start_date`, `end_date` | None |
+| `weekly` | `weekdays` | `start_date`, `end_date`, `clock` |
+| `yearly` | `month`, `day` | `start_date`, `end_date`, `clock` |
+| `datetime_interval` | `starts_at`, `ends_at` | None |
+
+Dates and recurring selectors use the calendar's local days. Date bounds are
+inclusive. Omit `clock` to select the entire day. Otherwise specify one local
+`start_time` in `HH:MM:SS` and a positive `duration_seconds` ending by
+midnight. A weekly rule applies that clock to every selected weekday.
+
+A `datetime_interval` has an inclusive start and exclusive end. Use RFC3339
+timestamps with `Z` or an explicit offset and up to six fractional digits.
+A schedule linked to the calendar requires whole seconds. OnPager returns
+UTC and the provider preserves equivalent configured offsets and precision.
 
 ## Permissions
 

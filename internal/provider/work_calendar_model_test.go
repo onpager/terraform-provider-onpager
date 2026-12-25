@@ -2,54 +2,91 @@ package provider
 
 import (
 	"context"
+	"reflect"
+	"testing"
+
 	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/onpager/terraform-provider-onpager/internal/client"
-	"testing"
 )
 
-func testCalendarWindowObject(reference, key string, windows ...client.WorkCalendarWindow) types.Object {
-	values := []attr.Value{}
-	for _, w := range windows {
-		values = append(values, types.ObjectValueMust(map[string]attr.Type{"starts_at": types.StringType, "ends_at": types.StringType}, map[string]attr.Value{"starts_at": types.StringValue(w.StartsAt), "ends_at": types.StringValue(w.EndsAt)}))
-	}
-	fields := map[string]attr.Type{"reference_date": types.StringType, key: types.SetType{ElemType: types.ObjectType{AttrTypes: map[string]attr.Type{"starts_at": types.StringType, "ends_at": types.StringType}}}}
-	return types.ObjectValueMust(fields, map[string]attr.Value{"reference_date": types.StringValue(reference), key: types.SetValueMust(types.ObjectType{AttrTypes: map[string]attr.Type{"starts_at": types.StringType, "ends_at": types.StringType}}, values)})
-}
-func TestWorkCalendarWeeklyDatedLocalInputAndEmpty(t *testing.T) {
-	value := testCalendarWindowObject("2024-01-01", "intervals", client.WorkCalendarWindow{StartsAt: "2024-01-01T09:00:00", EndsAt: "2024-01-01T17:00:00"})
-	input, err := workCalendarWeeklyInput(t.Context(), value)
-	if err != nil || input.Intervals[0].StartsAt != "2024-01-01T09:00:00" || input.ReferenceDate != "2024-01-01" {
-		t.Fatalf("local calendar input rewritten: %+v %v", input, err)
-	}
-	empty := testCalendarWindowObject("2024-01-01", "intervals")
-	input, err = workCalendarWeeklyInput(t.Context(), empty)
-	if err != nil || input.Intervals == nil || len(input.Intervals) != 0 {
-		t.Fatal("explicit empty intervals must be []", input, err)
-	}
-}
-func TestWorkCalendarWeeklyResponsePreservesDatedView(t *testing.T) {
-	response := client.WorkCalendarWeekly{ReferenceDate: "2024-01-01", Intervals: []client.WorkCalendarWindow{{StartsAt: "2024-01-08T00:00:00+03:00", EndsAt: "2024-01-08T03:00:00+03:00"}}}
-	value, err := workCalendarWeeklyState(t.Context(), response)
+func TestWorkCalendarLocalScheduleRoundTrip(t *testing.T) {
+	days := client.WorkCalendarSchedule{"MO": {}, "TU": {}, "WE": {}, "TH": {}, "FR": {}, "SA": {{Start: "23:00", End: "24:00"}}, "SU": {{Start: "02:10", End: "02:50"}}}
+	input := client.WorkCalendarInput{Name: "Berlin", CalendarZone: "Europe/Berlin", ShortenMinutes: 60, ProductionCountryCode: "RU", BaseSchedule: days, WorkingWeekendSchedule: client.WorkCalendarSchedule{"SA": {}, "SU": {}}}
+	model, err := workCalendarState(t.Context(), client.WorkCalendar{WorkCalendarInput: input})
 	if err != nil {
 		t.Fatal(err)
 	}
-	expected := testCalendarWindowObject("2024-01-01", "intervals", client.WorkCalendarWindow{StartsAt: "2024-01-08T00:00:00+03:00", EndsAt: "2024-01-08T03:00:00+03:00"})
-	if !value.Equal(expected) {
-		t.Fatal("backend dated view was converted", value)
+	got, err := workCalendarInput(t.Context(), model)
+	if err != nil || !reflect.DeepEqual(got, input) {
+		t.Fatalf("local clock or closed day changed: %+v, %v", got, err)
+	}
+	for _, bad := range []int64{-1, 1, 30, 119, 180} {
+		model.ShortenMinutes = types.Int64Value(bad)
+		if _, err = workCalendarInput(t.Context(), model); err == nil {
+			t.Errorf("accepted shorten_minutes=%d", bad)
+		}
+	}
+	model.ShortenMinutes = types.Int64Value(120)
+	for _, zone := range []string{"", "Local", " Mars", "Unknown/Zone"} {
+		model.CalendarZone = types.StringValue(zone)
+		if _, err = workCalendarInput(t.Context(), model); err == nil {
+			t.Errorf("accepted zone %q", zone)
+		}
 	}
 }
-func TestWorkCalendarClockInputPreservesSourceSelectors(t *testing.T) {
-	clock := testCalendarWindowObject("2024-01-01", "windows", client.WorkCalendarWindow{StartsAt: "2024-01-08T01:00:00", EndsAt: "2024-01-08T02:00:00"})
-	m := workCalendarEntryModel{Name: types.StringValue("Sunday source"), Effect: types.StringValue("working"), RuleType: types.StringValue("weekly"), Weekdays: types.SetValueMust(types.StringType, []attr.Value{types.StringValue("SU")}), Clock: clock}
-	input, err := workCalendarEntryInput(t.Context(), m)
-	if err != nil || input.Weekdays[0] != "SU" || input.Clock.Windows[0].StartsAt != "2024-01-08T01:00:00" {
-		t.Fatalf("source weekday or local date reinterpreted: %+v %v", input, err)
+
+func TestWorkCalendarLocalScheduleValidation(t *testing.T) {
+	for _, bad := range []client.WorkCalendarSchedule{
+		{"SU": {}}, {"MO": {}, "SU": {}}, {"SA": nil, "SU": {}},
+		{"SA": {{Start: "24:00", End: "24:00"}}, "SU": {}},
+		{"SA": {{Start: "1:00", End: "24:00"}}, "SU": {}},
+		{"SA": {{Start: "11:00", End: "10:00"}}, "SU": {}},
+		{"SA": {{Start: "11:00", End: "12:00"}, {Start: "12:00", End: "13:00"}}, "SU": {}},
+		{"SA": {{Start: "11:00", End: "13:00"}, {Start: "12:00", End: "14:00"}}, "SU": {}},
+		{"SA": {{Start: "11:00", End: "12:00"}, {Start: "09:00", End: "10:00"}}, "SU": {}},
+	} {
+		if err := validateCalendarSchedule(bad, workCalendarWeekdays[5:]); err == nil {
+			t.Errorf("accepted invalid weekend %+v", bad)
+		}
 	}
 }
+
+func TestWorkCalendarClockRoundTrip(t *testing.T) {
+	for _, in := range []client.WorkCalendarEntryInput{
+		{CalendarZone: "Europe/Berlin", Name: "Leap", RuleType: "yearly", Effect: "working", Month: 2, Day: 29},
+		{CalendarZone: "Europe/Berlin", Name: "Day", RuleType: "date", Effect: "working", StartDate: "2027-01-01"},
+		{CalendarZone: "Europe/Berlin", Name: "Days", RuleType: "date_range", Effect: "working", StartDate: "2027-01-01", EndDate: "2027-01-02"},
+		{CalendarZone: "Europe/Berlin", Name: "DST", RuleType: "yearly", Effect: "working", Month: 3, Day: 31, StartDate: "2024-01-01", EndDate: "2024-12-31", Clock: &client.WorkCalendarClock{StartTime: "10:00:00", DurationSeconds: 3600}},
+		{CalendarZone: "Europe/Berlin", Name: "Night", RuleType: "weekly", Effect: "non_working", Weekdays: []string{"MO", "SU"}, Clock: &client.WorkCalendarClock{StartTime: "23:59:35", DurationSeconds: 25}},
+		{CalendarZone: "Europe/Berlin", Name: "Instant", RuleType: "datetime_interval", Effect: "working", StartsAt: "2026-03-31T10:00:00.123456Z", EndsAt: "2026-03-31T11:00:00Z"},
+	} {
+		model, err := workCalendarEntryState(t.Context(), "team", client.WorkCalendarEntry{WorkCalendarEntryInput: in})
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := workCalendarEntryInput(t.Context(), model)
+		if err != nil || !reflect.DeepEqual(got, in) {
+			t.Errorf("changed entry: %+v want %+v (%v)", got, in, err)
+		}
+	}
+}
+
+func TestWorkCalendarClockRejectsLossyDeclarations(t *testing.T) {
+	base := client.WorkCalendarEntryInput{CalendarZone: "Europe/Berlin", Name: "Night", RuleType: "weekly", Effect: "working", Weekdays: []string{"SU"}}
+	for _, clock := range []client.WorkCalendarClock{
+		{StartTime: "23:59:35", DurationSeconds: 26}, {StartTime: "24:00:00", DurationSeconds: 1}, {StartTime: "00:00", DurationSeconds: 1}, {StartTime: "00:00:00", DurationSeconds: 0}, {StartTime: "00:00:00", DurationSeconds: 86401},
+	} {
+		base.Clock = &clock
+		if _, err := workCalendarEntryState(t.Context(), "team", client.WorkCalendarEntry{WorkCalendarEntryInput: base}); err == nil {
+			t.Errorf("accepted bad clock %+v", clock)
+		}
+	}
+}
+
 func TestWorkCalendarEntryRejectsZeroAndIncompatibleFields(t *testing.T) {
 	ctx := context.Background()
-	m := workCalendarEntryModel{Name: types.StringValue("Leap"), Effect: types.StringValue("working"), RuleType: types.StringValue("yearly"), Month: types.Int64Value(2), Day: types.Int64Value(29)}
+	m := workCalendarEntryModel{CalendarZone: types.StringValue("UTC"), Name: types.StringValue("Leap"), Effect: types.StringValue("working"), RuleType: types.StringValue("yearly"), Month: types.Int64Value(2), Day: types.Int64Value(29)}
 	if _, err := workCalendarEntryInput(ctx, m); err != nil {
 		t.Fatal(err)
 	}
@@ -72,57 +109,23 @@ func TestWorkCalendarEquivalentInstantPreservesOffsetAndPrecision(t *testing.T) 
 }
 
 func TestWorkCalendarEntryRejectsExplicitEmptyRequiredDate(t *testing.T) {
-	m := workCalendarEntryModel{Name: types.StringValue("Empty"), Effect: types.StringValue("working"), RuleType: types.StringValue("date"), StartDate: types.StringValue("")}
+	m := workCalendarEntryModel{CalendarZone: types.StringValue("UTC"), Name: types.StringValue("Empty"), Effect: types.StringValue("working"), RuleType: types.StringValue("date"), StartDate: types.StringValue("")}
 	if _, err := workCalendarEntryInput(context.Background(), m); err == nil {
 		t.Fatal("explicit empty required date treated as omission")
 	}
 }
 
 func TestWorkCalendarEntryRejectsSubMicrosecondInstants(t *testing.T) {
-	m := workCalendarEntryModel{Name: types.StringValue("Precision"), Effect: types.StringValue("working"), RuleType: types.StringValue("datetime_interval"), StartsAt: types.StringValue("2026-12-01T00:00:00.1234567Z"), EndsAt: types.StringValue("2026-12-01T00:00:01Z")}
+	m := workCalendarEntryModel{CalendarZone: types.StringValue("UTC"), Name: types.StringValue("Precision"), Effect: types.StringValue("working"), RuleType: types.StringValue("datetime_interval"), StartsAt: types.StringValue("2026-12-01T00:00:00.1234567Z"), EndsAt: types.StringValue("2026-12-01T00:00:01Z")}
 	if _, err := workCalendarEntryInput(context.Background(), m); err == nil {
 		t.Fatal("unsupported precision accepted")
 	}
 }
 
-func TestWorkCalendarClockRejectsInvalidDatedWindows(t *testing.T) {
-	m := workCalendarEntryModel{Name: types.StringValue("Invalid"), Effect: types.StringValue("working"), RuleType: types.StringValue("yearly"), Month: types.Int64Value(2), Day: types.Int64Value(29), Clock: testCalendarWindowObject("2024-02-29", "windows", client.WorkCalendarWindow{StartsAt: "2024-02-29T09:00:00", EndsAt: "2024-02-29T08:00:00"})}
+func TestWorkCalendarLocalDatetimeInputRejected(t *testing.T) {
+	m := workCalendarEntryModel{CalendarZone: types.StringValue("UTC"), Name: types.StringValue("Local"), Effect: types.StringValue("working"), RuleType: types.StringValue("datetime_interval"), StartsAt: types.StringValue("2027-01-04T09:00:00"), EndsAt: types.StringValue("2027-01-04T10:00:00Z")}
 	if _, err := workCalendarEntryInput(t.Context(), m); err == nil {
-		t.Fatal("backwards clock accepted")
-	}
-}
-func TestWorkCalendarReadRejectsLossyPrecision(t *testing.T) {
-	if _, err := workCalendarWeeklyState(context.Background(), client.WorkCalendarWeekly{ReferenceDate: "2024-01-01", Intervals: []client.WorkCalendarWindow{{StartsAt: "2024-01-01T00:00:01Z", EndsAt: "2024-01-01T01:00:00Z"}}}); err == nil {
-		t.Fatal("weekly seconds silently truncated")
-	}
-}
-
-// Local values must reach the backend byte-for-byte; DST resolution belongs to it.
-func TestWorkCalendarLocalDatetimeInputPreserved(t *testing.T) {
-	m := workCalendarEntryModel{Name: types.StringValue("Local"), Effect: types.StringValue("working"), RuleType: types.StringValue("datetime_interval"), StartsAt: types.StringValue("2027-01-04T09:00:00.123456"), EndsAt: types.StringValue("2027-01-04T10:00:00.123456")}
-	in, err := workCalendarEntryInput(t.Context(), m)
-	if err != nil || in.StartsAt != "2027-01-04T09:00:00.123456" || in.EndsAt != "2027-01-04T10:00:00.123456" {
-		t.Fatalf("local input was rejected or rewritten: %+v %v", in, err)
-	}
-}
-
-func TestWorkCalendarDatedViewBindingKeepsFragmentsAndDetectsDrift(t *testing.T) {
-	prior := testCalendarWindowObject("2024-01-01", "intervals", client.WorkCalendarWindow{StartsAt: "2024-01-07T22:00:00", EndsAt: "2024-01-08T02:00:00"})
-	first := testCalendarWindowObject("2024-01-01", "intervals", client.WorkCalendarWindow{StartsAt: "2024-01-07T22:00:00+03:00", EndsAt: "2024-01-08T00:00:00+03:00"}, client.WorkCalendarWindow{StartsAt: "2024-01-08T00:00:00+03:00", EndsAt: "2024-01-08T02:00:00+03:00"})
-	binding := temporalBindings{}
-	got := binding.windows(t.Context(), "base", prior, first, "intervals", true)
-	if !got.Equal(prior) {
-		t.Fatal("local declaration changed after publication", got)
-	}
-	utc := testCalendarWindowObject("2024-01-01", "intervals", client.WorkCalendarWindow{StartsAt: "2024-01-07T19:00:00Z", EndsAt: "2024-01-07T23:00:00Z"})
-	got = binding.windows(t.Context(), "base", got, utc, "intervals", false)
-	if !got.Equal(prior) {
-		t.Fatal("request timezone or fragment representation changed input", got)
-	}
-	changed := testCalendarWindowObject("2024-01-01", "intervals", client.WorkCalendarWindow{StartsAt: "2024-01-07T19:00:00Z", EndsAt: "2024-01-07T22:00:00Z"})
-	got = binding.windows(t.Context(), "base", got, changed, "intervals", false)
-	if !got.Equal(changed) {
-		t.Fatal("real calendar drift was hidden", got)
+		t.Fatal("missing offset accepted")
 	}
 }
 

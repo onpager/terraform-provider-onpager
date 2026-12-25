@@ -122,7 +122,9 @@ resource "terraform_data" "campaign" { input = "calls" }
 		case "Initial":
 			baseSetting = `base_url = "http://voice-mock:8080/v1/phones"`
 		case "Renamed":
-			baseSetting = `base_url = "http://VOICE-MOCK:8080/v2/phones/"`
+			baseSetting = `base_url = "http://VOICE-MOCK:8080/v2/phones/"
+  quota_group = "aaaa1111-1111-4111-8111-111111111111"
+  requests_per_second = 17`
 		}
 		return header + fmt.Sprintf(`
 resource "onpager_voice_provider" "test" {
@@ -177,18 +179,21 @@ output "voice_provider_runtime_state" {
 		}
 		return nil
 	}, Steps: []resource.TestStep{
-		{Config: config("Initial", "enabled = false", secret), Check: resource.ComposeTestCheckFunc(capture, resource.TestCheckResourceAttr("onpager_voice_provider.test", "configuration.base_url", "http://voice-mock:8080/v1/phones"), resource.TestCheckResourceAttr("onpager_voice_provider.test", "configuration.max_text_runes", "500"), resource.TestCheckResourceAttr("onpager_voice_provider.test", "enabled", "false"), checkReplacements(1))},
+		{Config: config("Initial", "enabled = false", secret), Check: resource.ComposeTestCheckFunc(capture, resource.TestCheckResourceAttr("onpager_voice_provider.test", "configuration.base_url", "http://voice-mock:8080/v1/phones"), resource.TestCheckResourceAttr("onpager_voice_provider.test", "configuration.max_text_runes", "500"), resource.TestCheckResourceAttr("onpager_voice_provider.test", "enabled", "false"), resource.TestCheckResourceAttr("onpager_voice_provider.test", "configuration.requests_per_second", "5"), resource.TestCheckResourceAttr("onpager_voice_provider.test", "configuration.quota_group", ""), checkReplacements(1))},
 		{ResourceName: "onpager_voice_provider.test", ImportState: true, ImportStateVerify: true, ImportStateVerifyIgnore: []string{"secrets"}},
 		{Config: config("Initial", "enabled = false", secret), PlanOnly: true},
-		{Config: config("Renamed", "enabled = false", secret), Check: resource.ComposeTestCheckFunc(checkEndpoint("http://voice-mock:8080/v2/phones"), checkReplacements(1))},
+		{Config: config("Renamed", "enabled = false", secret), Check: resource.ComposeTestCheckFunc(checkEndpoint("http://voice-mock:8080/v2/phones"), resource.TestCheckResourceAttr("onpager_voice_provider.test", "configuration.requests_per_second", "17"), resource.TestCheckResourceAttr("onpager_voice_provider.test", "configuration.quota_group", "aaaa1111-1111-4111-8111-111111111111"), checkReplacements(1))},
+		{ResourceName: "onpager_voice_provider.test", ImportState: true, ImportStateVerify: true, ImportStateVerifyIgnore: []string{"secrets", "configuration.base_url"}},
 		{Config: config("Renamed", "enabled = false", rotated), Check: checkReplacements(2)},
 		{PreConfig: func() {
 			mu.Lock()
 			defer mu.Unlock()
 			v := records[id]
 			v.Configuration.BaseURL = "http://other-mock/phones"
+			v.Configuration.RequestsPerSecond = 4
+			v.Configuration.QuotaGroup = ""
 			records[id] = v
-		}, Config: config("Renamed", "enabled = false", rotated), Check: resource.ComposeTestCheckFunc(resource.TestCheckResourceAttr("onpager_voice_provider.test", "configuration.base_url", "http://VOICE-MOCK:8080/v2/phones/"), checkEndpoint("http://voice-mock:8080/v2/phones"), checkReplacements(2))},
+		}, Config: config("Renamed", "enabled = false", rotated), Check: resource.ComposeTestCheckFunc(resource.TestCheckResourceAttr("onpager_voice_provider.test", "configuration.base_url", "http://VOICE-MOCK:8080/v2/phones/"), checkEndpoint("http://voice-mock:8080/v2/phones"), resource.TestCheckResourceAttr("onpager_voice_provider.test", "configuration.requests_per_second", "17"), resource.TestCheckResourceAttr("onpager_voice_provider.test", "configuration.quota_group", "aaaa1111-1111-4111-8111-111111111111"), checkReplacements(2))},
 		{Config: config("Renamed", "enabled = false", rotated), PlanOnly: true},
 		{PreConfig: func() { mu.Lock(); defer mu.Unlock(); delete(records, id) }, Config: config("Renamed", "enabled = false", rotated), Check: resource.ComposeTestCheckFunc(capture, checkReplacements(3))},
 		{Config: config("Renamed", "enabled = null", rotated), Check: resource.ComposeTestCheckFunc(resource.TestCheckResourceAttr("onpager_voice_provider.test", "enabled", "true"), checkReplacements(3))},

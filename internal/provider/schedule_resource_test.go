@@ -18,7 +18,7 @@ import (
 const scheduleID = "33333333-3333-4333-8333-333333333333"
 
 func scheduleValues() map[string]attr.Value {
-	return map[string]attr.Value{"id": types.StringValue(scheduleID), "team_id": types.StringValue(fTeam), "name": types.StringValue("Ops"), "enabled": types.BoolValue(true), "work_calendar_id": types.StringNull(), "revision": types.Int64Value(2)}
+	return map[string]attr.Value{"id": types.StringValue(scheduleID), "team_id": types.StringValue(fTeam), "name": types.StringValue("Ops"), "enabled": types.BoolValue(true), "work_calendar_id": types.StringNull(), "calendar_usage": types.StringValue("working_hours"), "workload_zone": types.StringValue("UTC"), "revision": types.Int64Value(2)}
 }
 
 func TestScheduleReadRetainsDisabledAndFailedReads(t *testing.T) {
@@ -31,7 +31,7 @@ func TestScheduleReadRetainsDisabledAndFailedReads(t *testing.T) {
 				}
 				w.WriteHeader(status)
 				if status == 200 {
-					io.WriteString(w, `{"id":"`+scheduleID+`","team_id":"`+fTeam+`","name":"Ops","enabled":false,"revision":2,"aggregate_revision":100}`)
+					io.WriteString(w, `{"id":"`+scheduleID+`","team_id":"`+fTeam+`","name":"Ops","work_calendar_id":null,"calendar_usage":"working_hours","workload_zone":"UTC","enabled":false,"revision":2,"aggregate_revision":100}`)
 				} else {
 					io.WriteString(w, `{"error":{"code":"forbidden"}}`)
 				}
@@ -62,7 +62,7 @@ func TestScheduleCreatePreservesIdentityWhenDisableFails(t *testing.T) {
 	s := configuredResource(t, r, func(w http.ResponseWriter, req *http.Request) {
 		calls++
 		if calls == 1 {
-			io.WriteString(w, `{"id":"`+scheduleID+`","team_id":"`+fTeam+`","name":"Ops","enabled":true,"revision":1}`)
+			io.WriteString(w, `{"id":"`+scheduleID+`","team_id":"`+fTeam+`","name":"Ops","work_calendar_id":null,"calendar_usage":"working_hours","workload_zone":"UTC","enabled":true,"revision":1}`)
 		} else {
 			if req.Method != "POST" || req.URL.Path != "/v1/schedules/"+scheduleID+"/disable" || req.Header.Get("If-Match") != `"1"` {
 				t.Error("wrong disable")
@@ -115,7 +115,7 @@ func TestScheduleDisableOnlyUpdateUsesInactiveOwnerCleanup(t *testing.T) {
 		if req.Method != "POST" || req.URL.Path != "/v1/schedules/"+scheduleID+"/disable" {
 			t.Error("disable-only update must use cleanup API")
 		}
-		io.WriteString(w, `{"id":"`+scheduleID+`","team_id":"`+fTeam+`","name":"Ops","enabled":false,"revision":3}`)
+		io.WriteString(w, `{"id":"`+scheduleID+`","team_id":"`+fTeam+`","name":"Ops","work_calendar_id":null,"calendar_usage":"working_hours","workload_zone":"UTC","enabled":false,"revision":3}`)
 	})
 	state := valueState(t, s, scheduleValues())
 	values := scheduleValues()
@@ -147,7 +147,7 @@ func TestScheduleUpdateSendsOnlyChangedSettingsAndRetainsConflicts(t *testing.T)
 				}
 				w.WriteHeader(status)
 				if status == 200 {
-					io.WriteString(w, `{"id":"`+scheduleID+`","team_id":"`+fTeam+`","name":"Renamed","enabled":false,"work_calendar_id":"`+fService+`","revision":3,"aggregate_revision":99}`)
+					io.WriteString(w, `{"id":"`+scheduleID+`","team_id":"`+fTeam+`","name":"Renamed","calendar_usage":"working_hours","workload_zone":"UTC","enabled":false,"work_calendar_id":"`+fService+`","revision":3,"aggregate_revision":99}`)
 				} else {
 					io.WriteString(w, `{"error":{"code":"revision_mismatch"}}`)
 				}
@@ -200,7 +200,7 @@ func TestScheduleConfirmedAbsenceAndRepeatedDelete(t *testing.T) {
 func TestScheduleReadRejectsUnexpectedOwner(t *testing.T) {
 	r := onpager.NewScheduleResource()
 	s := configuredResource(t, r, func(w http.ResponseWriter, req *http.Request) {
-		io.WriteString(w, `{"id":"`+scheduleID+`","team_id":"`+fOtherTeam+`","name":"Ops","enabled":true,"revision":2}`)
+		io.WriteString(w, `{"id":"`+scheduleID+`","team_id":"`+fOtherTeam+`","name":"Ops","work_calendar_id":null,"calendar_usage":"working_hours","workload_zone":"UTC","enabled":true,"revision":2}`)
 	})
 	state := valueState(t, s, scheduleValues())
 	read := resource.ReadResponse{State: state}
@@ -217,14 +217,14 @@ func TestScheduleCreateRetainsTrustworthyIdentityOnIncompleteSuccess(t *testing.
 		wantID     bool
 		revision   int64
 	}{
-		{"missing_name", `{"id":"` + scheduleID + `","team_id":"` + fTeam + `","enabled":true,"revision":7}`, 201, true, 7},
-		{"missing_enabled", `{"id":"` + scheduleID + `","team_id":"` + fTeam + `","name":"Ops","revision":7}`, 201, true, 7},
-		{"missing_revision", `{"id":"` + scheduleID + `","team_id":"` + fTeam + `","enabled":true}`, 201, true, 0},
-		{"missing_owner", `{"id":"` + scheduleID + `","enabled":true,"revision":7}`, 201, true, 7},
-		{"contradictory_owner", `{"id":"` + scheduleID + `","team_id":"` + fOtherTeam + `","enabled":true,"revision":7}`, 201, false, 0},
-		{"invalid_id", `{"id":"bad","team_id":"` + fTeam + `","enabled":true,"revision":7}`, 201, false, 0},
-		{"forbidden", `{"id":"` + scheduleID + `","team_id":"` + fTeam + `","enabled":true,"revision":7,"error":{"code":"forbidden"}}`, 403, false, 0},
-		{"server_error", `{"id":"` + scheduleID + `","team_id":"` + fTeam + `","enabled":true,"revision":7,"error":{"code":"internal_error"}}`, 500, false, 0},
+		{"missing_name", `{"id":"` + scheduleID + `","team_id":"` + fTeam + `","work_calendar_id":null,"calendar_usage":"working_hours","workload_zone":"UTC","enabled":true,"revision":7}`, 201, true, 7},
+		{"missing_enabled", `{"id":"` + scheduleID + `","team_id":"` + fTeam + `","name":"Ops","work_calendar_id":null,"calendar_usage":"working_hours","workload_zone":"UTC","revision":7}`, 201, true, 7},
+		{"missing_revision", `{"id":"` + scheduleID + `","team_id":"` + fTeam + `","work_calendar_id":null,"calendar_usage":"working_hours","workload_zone":"UTC","enabled":true}`, 201, true, 0},
+		{"missing_owner", `{"id":"` + scheduleID + `","work_calendar_id":null,"calendar_usage":"working_hours","workload_zone":"UTC","enabled":true,"revision":7}`, 201, true, 7},
+		{"contradictory_owner", `{"id":"` + scheduleID + `","team_id":"` + fOtherTeam + `","work_calendar_id":null,"calendar_usage":"working_hours","workload_zone":"UTC","enabled":true,"revision":7}`, 201, false, 0},
+		{"invalid_id", `{"id":"bad","team_id":"` + fTeam + `","work_calendar_id":null,"calendar_usage":"working_hours","workload_zone":"UTC","enabled":true,"revision":7}`, 201, false, 0},
+		{"forbidden", `{"id":"` + scheduleID + `","team_id":"` + fTeam + `","work_calendar_id":null,"calendar_usage":"working_hours","workload_zone":"UTC","enabled":true,"revision":7,"error":{"code":"forbidden"}}`, 403, false, 0},
+		{"server_error", `{"id":"` + scheduleID + `","team_id":"` + fTeam + `","work_calendar_id":null,"calendar_usage":"working_hours","workload_zone":"UTC","enabled":true,"revision":7,"error":{"code":"internal_error"}}`, 500, false, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			calls := 0
@@ -274,5 +274,32 @@ func TestScheduleCreateRetainsTrustworthyIdentityOnIncompleteSuccess(t *testing.
 				t.Fatal("unknown revision invented")
 			}
 		})
+	}
+}
+
+func TestScheduleCalendarUsageChangesWithoutReplacingLink(t *testing.T) {
+	r := onpager.NewScheduleResource()
+	s := configuredResource(t, r, func(w http.ResponseWriter, req *http.Request) {
+		var body map[string]any
+		if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
+			t.Error(err)
+		}
+		if req.Method != "PATCH" || len(body) != 1 || body["calendar_usage"] != "workload_only" || req.Header.Get("If-Match") != `"2"` {
+			t.Errorf("wrong calendar usage patch %s %v", req.Method, body)
+		}
+		io.WriteString(w, `{"id":"`+scheduleID+`","team_id":"`+fTeam+`","name":"Ops","enabled":true,"work_calendar_id":"`+fService+`","calendar_usage":"workload_only","workload_zone":"Europe/Moscow","revision":3}`)
+	})
+	values := scheduleValues()
+	values["work_calendar_id"] = types.StringValue(fService)
+	state := valueState(t, s, values)
+	values["calendar_usage"] = types.StringValue("workload_only")
+	plan := valueState(t, s, values)
+	resp := resource.UpdateResponse{State: state}
+	r.Update(t.Context(), resource.UpdateRequest{State: state, Plan: tfsdk.Plan{Schema: s, Raw: plan.Raw}}, &resp)
+	var usage, zone types.String
+	resp.State.GetAttribute(t.Context(), path.Root("calendar_usage"), &usage)
+	resp.State.GetAttribute(t.Context(), path.Root("workload_zone"), &zone)
+	if resp.Diagnostics.HasError() || usage.ValueString() != "workload_only" || zone.ValueString() != "Europe/Moscow" {
+		t.Fatal(resp.Diagnostics, usage, zone)
 	}
 }

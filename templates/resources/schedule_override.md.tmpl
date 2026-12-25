@@ -44,26 +44,41 @@ This resource owns one one-off schedule override. The user must be an active
 member of the owning team. Reference the membership's `user_id` so Terraform
 creates the membership first and retires the override before revoking it.
 
-Updates replace the entire planned interval and user, including past planned
-coverage, while retaining immutable rule versions and captured notification
-facts. Locks, authority and participant eligibility can block updates.
+Choose one `target` per override.
+
+| Kind | Other required target fields | Coverage |
+| --- | --- | --- |
+| `schedule` | None | The whole schedule, including gaps and concurrent targeted overrides |
+| `rotation` | `rotation_id` | Working parts of one primary rotation across handoffs |
+| `occurrence` | `rotation_id`, `rotation_version_id`, `occurrence_start`, `user_id` | One source shift for the original assignee |
+
+Use the top-level `user_id` for the substitute. For an occurrence, supply the
+original shift's identifiers and start directly. The provider does not search
+for matching shifts. Set `ends_at` within the shift because OnPager caps the
+interval at the source end. A stale selection can return a conflict.
+
+Updates replace the whole declaration. Both the original and replacement
+intervals must still be in the future. Moving a started override to a later
+date is rejected. Locks, authority and participant eligibility can block updates.
 
 Reads use the stable declaration API independently of request time. Writes use
-this override's own revision; parent settings and sibling revisions are
+this override's own revision. Parent settings and sibling revisions are
 independent. Conflicts require a new plan. A committed write followed by a
 failed read retains its known identity and revision. Before binding local
 timestamp inputs, the follow-up read must return the exact committed child
 revision. A concurrent edit reports a conflict and retains the committed
 receipt.
 
-Destroy retires the complete plan using `mode=all`, retaining its journal and
-historical references. Cleanup is supported under inactive owners. Failures
-retain state; confirmed absence of surviving coverage removes the resource from
-state. Other overrides and parent settings are managed separately.
+Destroy retires the declaration, ends active coverage at the next whole second
+and removes all later periods of this override. History and unrelated overrides
+remain intact. Cleanup works under inactive owners, even after the substitute
+leaves the team. If the retirement receipt is lost, the provider checks the
+exact override's retirement marker. A planning conflict, stale revision or
+unconfirmed outcome retains state.
 
 ## Timestamps and timezone
 
-`starts_at` and exclusive `ends_at` accept whole-second local
+`starts_at`, exclusive `ends_at` and `target.occurrence_start` accept whole-second local
 `YYYY-MM-DDTHH:mm:ss` strings or explicit-offset RFC3339 instants. Zero-only
 fractional digits are accepted. Input is sent unchanged. The API resolves local
 values in the provider request `timezone`, stores UTC, returns offset timestamps
@@ -76,7 +91,7 @@ persist in Terraform state.
 
 Changing an explicit provider `timezone` plans an update through computed
 `request_timezone` for local inputs. Apply reinterprets the same strings in the
-new zone; refresh preserves stored instants. Explicit-offset-only inputs do not
+new zone. Refresh preserves stored instants. Explicit-offset-only inputs do not
 require a write for a request-zone change. Omitted provider timezone follows the
 API actor's default without explicit zone tracking.
 
@@ -85,4 +100,5 @@ API actor's default without explicit zone tracking.
 Requires owning-team grants `schedule_overrides.create`,
 `schedule_overrides.read`, `schedule_overrides.update` and
 `schedule_overrides.delete`. Writes also require read authority for the
-follow-up read. Parent schedules and memberships require their separate grants.
+follow-up read. Writing a `rotation` or `occurrence` target also requires
+`schedule_rotations.read`. Parent schedules and memberships require their separate grants.

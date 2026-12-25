@@ -53,7 +53,7 @@ With `configured = true`, an empty list explicitly initializes an empty policy.
 ## Import
 
 Use the literal ID `tenant`. Create reads the current template first. An
-enabled template, any contact slot, or either configured policy requires
+enabled template, any contact slot, or any configured policy requires
 explicit import, even when disabled or when a configured policy has zero steps.
 An empty, disabled template can be managed regardless of its current revision.
 
@@ -75,20 +75,23 @@ Or use the CLI:
 Supply a template contact slot UUID as `template_contact_id` on a
 [user phone contact](user_phone_contact.md) or [user webhook contact](user_webhook_contact.md)
 to fill an employee's draft and preserve its personal policy references.
-For a webhook slot, the template uses the globally visible delivery channel UUID.
-Supply the channel UUID separately. Control 0.0.10 returns the definition UUID
-on the outgoing webhook resource and omits its delivery channel UUID. The
-personal resource uses the definition UUID directly.
+For a webhook slot, use `onpager_outgoing_webhook.example.channel_id` as
+`contacts[].channel_id`. Control returns this UUID with the webhook definition.
+The webhook must be enabled, tenant-wide and have `purpose = "notification"`.
+A [personal webhook contact](user_webhook_contact.md) takes
+`onpager_outgoing_webhook.example.id` as its `webhook_id`.
 
 ## Writes and destroy
 
 Apply sends the complete template to `/v1/settings/user-notification-defaults`.
+Configure `default`, `important` and `disaster` explicitly. After import, review
+all three policies before applying a replacement.
 The encoded request body is limited to 128 KiB. Control returns the saved
 template and its revision. The initial revision is
 zero. The revision records changes and supplies no write precondition.
 Concurrent writes take effect in commit order, including changes from the UI.
 
-Destroy publishes a disabled template with an empty contact list and both
+Destroy publishes a disabled template with an empty contact list and all three
 policies unconfigured with empty step lists. The tenant setting remains
 readable after reset. Previously initialized profiles and enrollment history
 survive. A failed reset or read retains the managed resource in Terraform state.
@@ -98,6 +101,8 @@ survive. A failed reset or read retains the managed resource in Terraform state.
 Import and refresh require `tenant_settings.read`. Initial apply also uses this
 grant for the ownership check. Writes and reset require `tenant_settings.update`.
 PATs and service accounts can use these tenant grants. The example also needs
+`outgoing_webhooks.create`, `outgoing_webhooks.read`, `outgoing_webhooks.update`
+and `outgoing_webhooks.disable` to manage the notification webhook,
 `users.create` and `users.read` to provision the user, and `users.deactivate`
 to destroy it. Personal restore, retry and code-based enrollment use the
 user's session.

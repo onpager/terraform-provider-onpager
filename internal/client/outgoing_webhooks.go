@@ -69,8 +69,9 @@ func (OutgoingWebhookInput) String() string   { return "[REDACTED]" }
 func (OutgoingWebhookInput) GoString() string { return "[REDACTED]" }
 
 type OutgoingWebhook struct {
-	ID    string `json:"id"`
-	Scope struct {
+	ID        string `json:"id"`
+	ChannelID string `json:"channel_id"`
+	Scope     struct {
 		TeamID *string `json:"team_id"`
 	} `json:"scope"`
 	Purpose         string                          `json:"purpose"`
@@ -255,6 +256,10 @@ func (c *Client) outgoingWebhookRequest(ctx context.Context, method, team, id, t
 	if !ValidOutgoingWebhookETag(out.ETag) || out.ETag != res.Header.Get("ETag") {
 		out.ETag = ""
 		return out, errors.New("OnPager returned an invalid outgoing-webhook ETag")
+	}
+	if !validResponseID(out.ChannelID) || out.ChannelID == out.ID {
+		out.ChannelID = ""
+		return out, errors.New("OnPager returned an invalid outgoing-webhook delivery channel UUID")
 	}
 	for _, k := range []string{"scope", "purpose", "display_name", "enabled", "etag", "request", "recipient_fields", "secrets", "runtime_status"} {
 		if len(fields[k]) == 0 || string(fields[k]) == "null" {

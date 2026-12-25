@@ -14,11 +14,8 @@ type Option func(*Client) error
 // No timestamp is interpreted or converted here; the backend owns conversions.
 func WithTimezone(zone string) Option {
 	return func(c *Client) error {
-		if zone == "" || zone == "Local" || len(zone) > 255 || strings.TrimSpace(zone) != zone || strings.Contains(zone, "..") || strings.ContainsAny(zone, "\\\x00\r\n,") || strings.HasPrefix(zone, "/") {
-			return errors.New("timezone must be one valid IANA time zone name")
-		}
-		if _, err := time.LoadLocation(zone); err != nil {
-			return errors.New("timezone must be one valid IANA time zone name")
+		if err := ValidateTimezone(zone); err != nil {
+			return err
 		}
 		c.timezone = zone
 		return nil
@@ -28,3 +25,14 @@ func WithTimezone(zone string) Option {
 // Timezone is the explicit override, or empty when server defaults are selected.
 // It is not a resolved actor/profile timezone and must not be used for conversion.
 func (c *Client) Timezone() string { return c.timezone }
+
+// ValidateTimezone checks an IANA zone name without converting any timestamps.
+func ValidateTimezone(zone string) error {
+	if zone == "" || zone == "Local" || len(zone) > 255 || strings.TrimSpace(zone) != zone || strings.Contains(zone, "..") || strings.ContainsAny(zone, "\\\x00\r\n,") || strings.HasPrefix(zone, "/") {
+		return errors.New("timezone must be one valid IANA time zone name")
+	}
+	if _, err := time.LoadLocation(zone); err != nil {
+		return errors.New("timezone must be one valid IANA time zone name")
+	}
+	return nil
+}

@@ -72,6 +72,7 @@ type Bot struct {
 	AddressingScope BotScope   `json:"addressing_scope"`
 	SecretKeys      []string   `json:"secret_keys"`
 	CallbackURL     string     `json:"callback_url,omitempty"`
+	SlashURL        string     `json:"slash_url,omitempty"`
 	Runtime         BotRuntime `json:"runtime"`
 	// Committed distinguishes successful mutations from HTTP failures even when
 	// response validation fails. PUT204 retains the exact submitted intent.

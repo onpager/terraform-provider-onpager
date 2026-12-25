@@ -52,6 +52,14 @@ are 1–128 UTF-8 bytes. The display name is limited to 200 UTF-8 bytes. None ma
 contain control characters or surrounding whitespace. The rendered text limit
 defaults to 500 Unicode runes and must be from 1 through 500; zero is invalid.
 
+Set `configuration.requests_per_second` to the Zvonok API request limit
+for calls, verification codes and status lookups combined. The default is 5,
+with an allowed range of 1 through 100. If multiple channels share a quota,
+assign them the same tenant-local UUID in `configuration.quota_group`.
+Omitting the group or setting it to null or an empty string clears the group.
+After import, include any custom rate and group in the configuration to keep
+them on the next apply.
+
 Set `configuration.base_url` to the full phones API prefix reachable from the
 Voice service. Voice appends `/call/`, `/tellcode/` or `/call_by_id/` when
 contacting the endpoint. Clearing the override restores the standard Zvonok API.

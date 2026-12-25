@@ -19,19 +19,19 @@ import (
 	onpager "github.com/onpager/terraform-provider-onpager/internal/provider"
 )
 
-var voiceConfigurationTypes = map[string]attr.Type{"base_url": types.StringType, "call_campaign_id": types.StringType, "verification_campaign_id": types.StringType, "max_text_runes": types.Int64Type}
+var voiceConfigurationTypes = map[string]attr.Type{"base_url": types.StringType, "call_campaign_id": types.StringType, "verification_campaign_id": types.StringType, "max_text_runes": types.Int64Type, "requests_per_second": types.Int64Type, "quota_group": types.StringType}
 var voiceSecretObject = types.ObjectType{AttrTypes: map[string]attr.Type{"action": types.StringType, "value": types.StringType}}
 
 func voiceValues() map[string]attr.Value {
 	return map[string]attr.Value{
 		"id": types.StringValue(fService), "kind": types.StringValue("zvonok"), "display_name": types.StringValue("Passive voice"), "enabled": types.BoolValue(false), "visibility": types.StringValue("global"),
-		"team_ids": types.SetNull(types.StringType), "configuration": types.ObjectValueMust(voiceConfigurationTypes, map[string]attr.Value{"base_url": types.StringValue(""), "call_campaign_id": types.StringValue("calls"), "verification_campaign_id": types.StringValue("verify"), "max_text_runes": types.Int64Value(500)}),
+		"team_ids": types.SetNull(types.StringType), "configuration": types.ObjectValueMust(voiceConfigurationTypes, map[string]attr.Value{"base_url": types.StringValue(""), "call_campaign_id": types.StringValue("calls"), "verification_campaign_id": types.StringValue("verify"), "requests_per_second": types.Int64Value(5), "quota_group": types.StringValue(""), "max_text_runes": types.Int64Value(500)}),
 		"secrets":     types.MapValueMust(voiceSecretObject, map[string]attr.Value{"public_key": types.ObjectValueMust(voiceSecretObject.AttrTypes, map[string]attr.Value{"action": types.StringValue("replace"), "value": types.StringValue("private-voice-marker")})}),
 		"secret_keys": types.SetValueMust(types.StringType, []attr.Value{types.StringValue("public_key")}), "callback_url": types.StringValue("https://ingress.invalid/callback/private-callback-marker"), "runtime_status": types.StringValue("disabled"), "runtime_error_code": types.StringNull(), "runtime_observed_at": types.StringNull(),
 	}
 }
 func providerVoiceView(w http.ResponseWriter, name string) {
-	fmt.Fprintf(w, `{"id":%q,"kind":"zvonok","display_name":%q,"enabled":false,"visibility":"global","configuration":{"call_campaign_id":"calls","verification_campaign_id":"verify","max_text_runes":500},"team_ids":[],"secret_keys":["public_key"],"runtime":{"state":"disabled"}}`, fService, name)
+	fmt.Fprintf(w, `{"id":%q,"kind":"zvonok","display_name":%q,"enabled":false,"visibility":"global","configuration":{"call_campaign_id":"calls","verification_campaign_id":"verify","max_text_runes":500,"requests_per_second":5},"team_ids":[],"secret_keys":["public_key"],"runtime":{"state":"disabled"}}`, fService, name)
 }
 
 func TestVoiceProviderResourceDirectLifecyclePreservesSecret(t *testing.T) {
@@ -150,7 +150,7 @@ func TestVoiceProviderResourceCommittedUpdateSavesDesiredStateBeforeFailedRead(t
 }
 
 func TestVoiceProviderResourceRejectsFollowupDifferentFromCommittedIntent(t *testing.T) {
-	for _, mode := range []string{"display_name", "base_url", "call_campaign", "verification_campaign", "text_limit", "enabled", "visibility", "team_set", "kind", "empty_secrets"} {
+	for _, mode := range []string{"display_name", "base_url", "call_campaign", "verification_campaign", "text_limit", "requests_per_second", "quota_group", "enabled", "visibility", "team_set", "kind", "empty_secrets"} {
 		t.Run(mode, func(t *testing.T) {
 			r := onpager.NewVoiceProviderResource()
 			calls := 0
@@ -160,7 +160,7 @@ func TestVoiceProviderResourceRejectsFollowupDifferentFromCommittedIntent(t *tes
 					w.WriteHeader(204)
 					return
 				}
-				v := client.VoiceProvider{ID: fService, Kind: "zvonok", DisplayName: "Committed name", Enabled: true, Visibility: "team", Configuration: client.VoiceProviderConfiguration{CallCampaignID: "committed-calls", VerificationCampaignID: "committed-verify", MaxTextRunes: 350}, TeamIDs: []string{fOtherTeam, fTeam}, SecretKeys: []string{"public_key"}, CallbackURL: "https://ingress.invalid/foreign-callback-marker", Runtime: client.VoiceProviderRuntime{State: "running", ObservedAt: "2026-11-10T10:00:00.123456Z"}}
+				v := client.VoiceProvider{ID: fService, Kind: "zvonok", DisplayName: "Committed name", Enabled: true, Visibility: "team", Configuration: client.VoiceProviderConfiguration{CallCampaignID: "committed-calls", VerificationCampaignID: "committed-verify", MaxTextRunes: 350, RequestsPerSecond: 5}, TeamIDs: []string{fOtherTeam, fTeam}, SecretKeys: []string{"public_key"}, CallbackURL: "https://ingress.invalid/foreign-callback-marker", Runtime: client.VoiceProviderRuntime{State: "running", ObservedAt: "2026-11-10T10:00:00.123456Z"}}
 				switch mode {
 				case "display_name":
 					v.DisplayName = "Foreign name"
@@ -172,6 +172,10 @@ func TestVoiceProviderResourceRejectsFollowupDifferentFromCommittedIntent(t *tes
 					v.Configuration.VerificationCampaignID = "foreign-verify"
 				case "text_limit":
 					v.Configuration.MaxTextRunes = 500
+				case "requests_per_second":
+					v.Configuration.RequestsPerSecond = 100
+				case "quota_group":
+					v.Configuration.QuotaGroup = fTeam
 				case "enabled":
 					v.Enabled = false
 				case "visibility":
@@ -189,7 +193,7 @@ func TestVoiceProviderResourceRejectsFollowupDifferentFromCommittedIntent(t *tes
 			state := valueState(t, s, voiceValues())
 			planned := voiceValues()
 			planned["display_name"], planned["enabled"], planned["visibility"] = types.StringValue("Committed name"), types.BoolValue(true), types.StringValue("team")
-			planned["configuration"] = types.ObjectValueMust(voiceConfigurationTypes, map[string]attr.Value{"base_url": types.StringValue(""), "call_campaign_id": types.StringValue("committed-calls"), "verification_campaign_id": types.StringValue("committed-verify"), "max_text_runes": types.Int64Value(350)})
+			planned["configuration"] = types.ObjectValueMust(voiceConfigurationTypes, map[string]attr.Value{"base_url": types.StringValue(""), "call_campaign_id": types.StringValue("committed-calls"), "verification_campaign_id": types.StringValue("committed-verify"), "requests_per_second": types.Int64Value(5), "quota_group": types.StringValue(""), "max_text_runes": types.Int64Value(350)})
 			planned["team_ids"] = types.SetValueMust(types.StringType, []attr.Value{types.StringValue(fTeam), types.StringValue(fOtherTeam)})
 			planned["secrets"] = types.MapValueMust(voiceSecretObject, map[string]attr.Value{"public_key": types.ObjectValueMust(voiceSecretObject.AttrTypes, map[string]attr.Value{"action": types.StringValue("replace"), "value": types.StringValue("committed-secret-marker")})})
 			p := valueState(t, s, planned)
@@ -235,7 +239,7 @@ func TestVoiceProviderResourceSubsequentMetadataUpdateUsesPreservedCommittedSett
 		if reads > 1 {
 			name, campaign = "Next metadata", "committed-calls"
 		}
-		_ = json.NewEncoder(w).Encode(client.VoiceProvider{ID: fService, Kind: "zvonok", DisplayName: name, Enabled: false, Visibility: "global", Configuration: client.VoiceProviderConfiguration{CallCampaignID: campaign, VerificationCampaignID: "verify", MaxTextRunes: 500}, TeamIDs: []string{}, SecretKeys: []string{"public_key"}, CallbackURL: "https://ingress.invalid/new-callback-marker", Runtime: client.VoiceProviderRuntime{State: "disabled"}})
+		_ = json.NewEncoder(w).Encode(client.VoiceProvider{ID: fService, Kind: "zvonok", DisplayName: name, Enabled: false, Visibility: "global", Configuration: client.VoiceProviderConfiguration{CallCampaignID: campaign, VerificationCampaignID: "verify", MaxTextRunes: 500, RequestsPerSecond: 5}, TeamIDs: []string{}, SecretKeys: []string{"public_key"}, CallbackURL: "https://ingress.invalid/new-callback-marker", Runtime: client.VoiceProviderRuntime{State: "disabled"}})
 	})
 	state := valueState(t, s, voiceValues())
 	planned := voiceValues()
@@ -432,7 +436,7 @@ func TestVoiceProviderResourceImportIsReadOnlyAndCannotRecoverSecrets(t *testing
 }
 
 func TestVoiceProviderResourceValidationDefaultsUnknownAndInvalidValues(t *testing.T) {
-	for _, mode := range []string{"defaults", "unknown", "zero", "base_url", "campaign", "name", "visibility", "teams", "kind", "secret_key", "delete", "empty_secret", "missing_secret_value"} {
+	for _, mode := range []string{"defaults", "unknown", "zero_rate", "large_rate", "bad_group", "zero", "base_url", "campaign", "name", "visibility", "teams", "kind", "secret_key", "delete", "empty_secret", "missing_secret_value"} {
 		t.Run(mode, func(t *testing.T) {
 			r := onpager.NewVoiceProviderResource()
 			s := configuredResource(t, r, func(http.ResponseWriter, *http.Request) { t.Error("validation made a request") })
@@ -443,10 +447,18 @@ func TestVoiceProviderResourceValidationDefaultsUnknownAndInvalidValues(t *testi
 				v["enabled"] = types.BoolNull()
 				v["visibility"] = types.StringNull()
 				cfg["max_text_runes"] = types.Int64Null()
+				cfg["requests_per_second"] = types.Int64Null()
+				cfg["quota_group"] = types.StringNull()
 				v["secrets"] = types.MapNull(voiceSecretObject)
 			case "unknown":
 				cfg["call_campaign_id"] = types.StringUnknown()
 				v["secrets"] = types.MapUnknown(voiceSecretObject)
+			case "zero_rate":
+				cfg["requests_per_second"] = types.Int64Value(0)
+			case "large_rate":
+				cfg["requests_per_second"] = types.Int64Value(101)
+			case "bad_group":
+				cfg["quota_group"] = types.StringValue("00000000-0000-0000-0000-000000000000")
 			case "zero":
 				cfg["max_text_runes"] = types.Int64Value(0)
 			case "base_url":

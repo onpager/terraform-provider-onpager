@@ -25,6 +25,7 @@ type InhibitionInput struct {
 	SourceExpression     string              `json:"source_expression"`
 	TargetExpression     string              `json:"target_expression"`
 	Matchers             []InhibitionMatcher `json:"matchers"`
+	SourceWaitSeconds    int64               `json:"source_wait_seconds"`
 	ResolvedTargetAction string              `json:"resolved_target_action"`
 	Enabled              bool                `json:"enabled"`
 }
@@ -49,6 +50,9 @@ type InhibitionReceipt struct {
 func ValidateInhibitionInput(in InhibitionInput) error {
 	text := func(s string, max int, trim bool) bool {
 		return s != "" && len(s) <= max && utf8.ValidString(s) && !strings.ContainsRune(s, 0) && (!trim || strings.TrimSpace(s) == s)
+	}
+	if in.SourceWaitSeconds < 0 || in.SourceWaitSeconds > 3600 {
+		return errors.New("source_wait_seconds must be between 0 and 3600")
 	}
 	if !text(in.Name, 128, true) || !text(in.SourceExpression, 4096, true) || !text(in.TargetExpression, 4096, true) || (in.ResolvedTargetAction != "release" && in.ResolvedTargetAction != "keep") || len(in.Matchers) < 1 || len(in.Matchers) > 16 {
 		return errors.New("invalid inhibition name, expression, action or matcher count")
@@ -158,7 +162,7 @@ func (c *Client) inhibitionRequest(ctx context.Context, method, id string, revis
 	}
 	full.Committed = out.Committed
 	out = full
-	for _, key := range []string{"name", "source_expression", "target_expression", "matchers", "resolved_target_action", "enabled", "index_state"} {
+	for _, key := range []string{"name", "source_expression", "target_expression", "matchers", "source_wait_seconds", "resolved_target_action", "enabled", "index_state"} {
 		if len(fields[key]) == 0 || string(bytes.TrimSpace(fields[key])) == "null" {
 			return out, errors.New("OnPager returned incomplete inhibition configuration")
 		}

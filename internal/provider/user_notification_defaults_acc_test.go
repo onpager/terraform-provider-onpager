@@ -35,6 +35,7 @@ func TestAccUserNotificationDefaults(t *testing.T) {
 	desired := func(seconds int64) client.UserNotificationDefaultsInput {
 		in := client.EmptyUserNotificationDefaults()
 		in.Policies.Default.Configured = true
+		in.Policies.Disaster.Configured = true
 		in.Policies.Important.Configured = true
 		in.Policies.Important.Steps = []client.NotificationDefaultStep{{Kind: "wait", WaitSeconds: &seconds}}
 		return in
@@ -46,6 +47,7 @@ resource "onpager_user_notification_defaults" "test" {
  contacts = []
  policies = {
   default = {configured=true, steps=[]}
+  disaster = {configured=true, steps=[]}
   important = {configured=true, steps=[{kind="wait", wait_seconds=%d}]}
  }
 }`, seconds)

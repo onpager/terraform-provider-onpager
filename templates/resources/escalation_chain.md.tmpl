@@ -46,6 +46,10 @@ are managed separately. A `notify_webhook` step uses the UUID of an enabled
 `notify_oncall` step follows the recipient's personal notification policy,
 which can reference a [user webhook contact](user_webhook_contact.md).
 
+A `notify_team` step addresses `target_team_id`. User, team and on-call steps
+accept `default`, `important` and `disaster`. Omitting importance selects
+`default`, including when removing a previously configured value.
+
 Updates replace the complete definition using the observed strong SHA-256 ETag.
 A stale ETag reports a conflict and requires a new plan; the provider does not
 retry with a newer ETag.

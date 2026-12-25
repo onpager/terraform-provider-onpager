@@ -27,12 +27,12 @@ func TestAccScheduleDeclarations(t *testing.T) {
 	var siblingRevision, settingsRevision int64
 	config := func(updated, active bool) string {
 		every, unit, weekdays, duration, end := 1, "days", "null", "null", "null"
-		effective, start := "2026-01-06T03:00:07+03:00", "2026-01-05T03:00:07+03:00"
-		overrideStart, overrideEnd := "2026-01-05T12:00:07+03:00", "2026-01-05T13:00:07+03:00"
+		effective, start := "2037-01-06T03:00:07+03:00", "2037-01-05T03:00:07+03:00"
+		overrideStart, overrideEnd := "2037-01-05T12:00:07+03:00", "2037-01-05T13:00:07+03:00"
 		if updated {
 			every, unit, weekdays, duration, end = 2, "weeks", `["MO", "WE", "FR"]`, "3600", `"2041-01-05T00:00:07Z"`
 			effective, start = "2040-01-05T03:00:07+03:00", "2039-01-03T03:00:07+03:00"
-			overrideStart, overrideEnd = "2026-01-06T12:00:07+03:00", "2026-01-06T14:00:07+03:00"
+			overrideStart, overrideEnd = "2037-01-06T12:00:07+03:00", "2037-01-06T14:00:07+03:00"
 		}
 		return strings.Replace(routingAccHeader, `provider "onpager" {}`, `provider "onpager" { timezone = "Europe/Moscow" }`, 1) + fmt.Sprintf(`
 resource "onpager_team" "declarations" {
@@ -59,6 +59,7 @@ resource "onpager_schedule_rotation" "primary" {
  max_shift_duration_seconds = %s
 }
 resource "onpager_schedule_override" "temporary" {
+ target = { kind = "schedule" }
  schedule_id = onpager_schedule.declarations.id
  user_id = onpager_team_membership.operator.user_id
  starts_at = %q
@@ -101,9 +102,27 @@ resource "onpager_schedule_override" "temporary" {
 			if _, err := c.GetOverrideRotation(context.Background(), scheduleID, overrideID); !client.IsNotFound(err) {
 				return fmt.Errorf("override declaration was not retired: %v", err)
 			}
-			// Both declaration and detail management routes intentionally hide
-			// retired identities. Historical retention is the DELETE contract,
-			// verified in backend tests; no database inspection is done here.
+			for _, child := range [][2]string{{"primary", rotationID}, {"override", overrideID}} {
+				var detail struct {
+					ID          string    `json:"id"`
+					Retired     bool      `json:"declaration_retired"`
+					StoppedFrom time.Time `json:"stopped_from"`
+				}
+				route := "/v1/schedules/" + scheduleID + "/" + child[0] + "-rotations/" + child[1]
+				if err := scheduleAccRequest(context.Background(), os.Getenv("ONPAGER_ACC_ENDPOINT"), os.Getenv("ONPAGER_ACC_TOKEN"), "GET", route, nil, 0, &detail); err != nil {
+					return err
+				}
+				if detail.ID != child[1] || !detail.Retired || detail.StoppedFrom.IsZero() {
+					return fmt.Errorf("unconfirmed %s retirement", child[0])
+				}
+			}
+			settings, err := c.GetSchedule(context.Background(), scheduleID)
+			if err != nil {
+				return err
+			}
+			if settings.Enabled {
+				return fmt.Errorf("parent schedule was not disabled")
+			}
 			return nil
 		},
 		Steps: []resource.TestStep{
@@ -116,7 +135,7 @@ resource "onpager_schedule_override" "temporary" {
 					return err
 				}
 				settingsRevision = settings.Revision
-				sibling, err := c.CreateOverrideRotation(t.Context(), scheduleID, client.OverrideRotationRule{UserID: user, StartsAt: "2026-02-02T09:00:07Z", EndsAt: "2026-02-02T10:00:07Z"})
+				sibling, err := c.CreateOverrideRotation(t.Context(), scheduleID, client.OverrideRotationRule{Target: client.OverrideTarget{Kind: "schedule"}, UserID: user, StartsAt: "2037-02-02T09:00:07Z", EndsAt: "2037-02-02T10:00:07Z"})
 				if err != nil {
 					return err
 				}
@@ -125,8 +144,8 @@ resource "onpager_schedule_override" "temporary" {
 			}},
 			{Config: config(false, true), PlanOnly: true},
 			{Config: strings.Replace(config(false, true), `timezone = "Europe/Moscow"`, `timezone = "UTC"`, 1), PlanOnly: true},
-			{ResourceName: "onpager_schedule_rotation.primary", ImportState: true, ImportStateVerify: true, ImportStateVerifyIgnore: []string{"effective_from", "starts_at"}, ImportStateCheck: scheduleAccImportInstants(map[string]string{"effective_from": "2026-01-06T00:00:07Z", "starts_at": "2026-01-05T00:00:07Z"}), ImportStateIdFunc: func(*terraform.State) (string, error) { return scheduleID + "/" + rotationID, nil }},
-			{ResourceName: "onpager_schedule_override.temporary", ImportState: true, ImportStateVerify: true, ImportStateVerifyIgnore: []string{"starts_at", "ends_at"}, ImportStateCheck: scheduleAccImportInstants(map[string]string{"starts_at": "2026-01-05T09:00:07Z", "ends_at": "2026-01-05T10:00:07Z"}), ImportStateIdFunc: func(*terraform.State) (string, error) { return scheduleID + "/" + overrideID, nil }},
+			{ResourceName: "onpager_schedule_rotation.primary", ImportState: true, ImportStateVerify: true, ImportStateVerifyIgnore: []string{"effective_from", "starts_at"}, ImportStateCheck: scheduleAccImportInstants(map[string]string{"effective_from": "2037-01-06T00:00:07Z", "starts_at": "2037-01-05T00:00:07Z"}), ImportStateIdFunc: func(*terraform.State) (string, error) { return scheduleID + "/" + rotationID, nil }},
+			{ResourceName: "onpager_schedule_override.temporary", ImportState: true, ImportStateVerify: true, ImportStateVerifyIgnore: []string{"starts_at", "ends_at"}, ImportStateCheck: scheduleAccImportInstants(map[string]string{"starts_at": "2037-01-05T09:00:07Z", "ends_at": "2037-01-05T10:00:07Z"}), ImportStateIdFunc: func(*terraform.State) (string, error) { return scheduleID + "/" + overrideID, nil }},
 			{Config: config(true, true), Check: func(*terraform.State) error {
 				settings, err := c.GetSchedule(t.Context(), scheduleID)
 				if err != nil {
@@ -191,11 +210,11 @@ resource "onpager_schedule_override" "temporary" {
 				if err != nil {
 					t.Fatal(err)
 				}
-				o.Configuration.EndsAt = "2026-01-06T12:00:07Z"
+				o.Configuration.EndsAt = "2037-01-06T12:00:07Z"
 				if _, err = c.UpdateOverrideRotation(t.Context(), scheduleID, overrideID, o.Revision, o.Configuration); err != nil {
 					t.Fatal(err)
 				}
-			}, Config: config(true, true), Check: resource.ComposeTestCheckFunc(resource.TestCheckResourceAttr("onpager_schedule_rotation.primary", "recurrence.every", "2"), resource.TestCheckResourceAttr("onpager_schedule_override.temporary", "ends_at", "2026-01-06T14:00:07+03:00"))},
+			}, Config: config(true, true), Check: resource.ComposeTestCheckFunc(resource.TestCheckResourceAttr("onpager_schedule_rotation.primary", "recurrence.every", "2"), resource.TestCheckResourceAttr("onpager_schedule_override.temporary", "ends_at", "2037-01-06T14:00:07+03:00"))},
 			{PreConfig: func() {
 				o, err := c.GetOverrideRotation(t.Context(), scheduleID, overrideID)
 				if err != nil {
@@ -225,7 +244,7 @@ resource "onpager_schedule_override" "temporary" {
 				}
 			}, Config: config(false, false)},
 			{Config: config(false, false), PlanOnly: true},
-			{ResourceName: "onpager_schedule_rotation.primary", ImportState: true, ImportStateVerify: true, ImportStateVerifyIgnore: []string{"effective_from", "starts_at"}, ImportStateCheck: scheduleAccImportInstants(map[string]string{"effective_from": "2026-01-06T00:00:07Z", "starts_at": "2026-01-05T00:00:07Z"}), ImportStateIdFunc: func(*terraform.State) (string, error) { return scheduleID + "/" + rotationID, nil }},
+			{ResourceName: "onpager_schedule_rotation.primary", ImportState: true, ImportStateVerify: true, ImportStateVerifyIgnore: []string{"effective_from", "starts_at"}, ImportStateCheck: scheduleAccImportInstants(map[string]string{"effective_from": "2037-01-06T00:00:07Z", "starts_at": "2037-01-05T00:00:07Z"}), ImportStateIdFunc: func(*terraform.State) (string, error) { return scheduleID + "/" + rotationID, nil }},
 		},
 	})
 }
@@ -287,17 +306,18 @@ resource "onpager_schedule" "timezone" {
 resource "onpager_schedule_rotation" "timezone" {
  schedule_id = onpager_schedule.timezone.id
  user_ids = [onpager_team_membership.timezone.user_id]
- starts_at = "2026-01-05T%s%s"
- effective_from = "2026-01-06T%s%s"
- ends_at = "2026-01-08T%s%s"
+ starts_at = "2037-01-05T%s%s"
+ effective_from = "2037-01-06T%s%s"
+ ends_at = "2037-01-08T%s%s"
  recurrence = { every = 1, unit = "days" }
  weekdays = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"]
 }
 resource "onpager_schedule_override" "timezone" {
+ target = { kind = "rotation", rotation_id = onpager_schedule_rotation.timezone.id }
  schedule_id = onpager_schedule.timezone.id
  user_id = onpager_team_membership.timezone.user_id
- starts_at = "2026-01-07T%s%s"
- ends_at = "2026-01-07T%s%s"
+ starts_at = "2037-01-07T%s%s"
+ ends_at = "2037-01-07T%s%s"
 }
 `, prefix, user, prefix, start, suffix, start, suffix, start, suffix, start, suffix, end, suffix)
 	}
@@ -315,11 +335,11 @@ resource "onpager_schedule_override" "timezone" {
 				return err
 			}
 			for key, value := range map[string]string{"primary_start": primary.Configuration.StartsAt, "primary_effective": primary.EffectiveFrom, "override_start": override.Configuration.StartsAt} {
-				date := "2026-01-05"
+				date := "2037-01-05"
 				if key == "primary_effective" {
-					date = "2026-01-06"
+					date = "2037-01-06"
 				} else if key == "override_start" {
-					date = "2026-01-07"
+					date = "2037-01-07"
 				}
 				got, err := time.Parse(time.RFC3339Nano, value)
 				if err != nil {
@@ -333,8 +353,8 @@ resource "onpager_schedule_override" "timezone" {
 					return fmt.Errorf("%s has unexpected saved instant: %s", key, value)
 				}
 			}
-			if len(primary.Configuration.Weekdays) != 7 || primary.Configuration.Recurrence.Unit != "days" || primary.Configuration.Recurrence.Every != 1 {
-				return fmt.Errorf("request timezone changed UTC recurrence/weekday declarations")
+			if primary.Configuration.RecurrenceZone != "Europe/Moscow" || len(primary.Configuration.Weekdays) != 7 || primary.Configuration.Recurrence.Unit != "days" || primary.Configuration.Recurrence.Every != 1 {
+				return fmt.Errorf("request timezone changed the recurrence or weekday declaration")
 			}
 			for _, name := range []string{"onpager_schedule_rotation.timezone", "onpager_schedule_override.timezone"} {
 				if got := state.RootModule().Resources[name].Primary.Attributes["request_timezone"]; got != requestZone {
@@ -360,8 +380,8 @@ resource "onpager_schedule_override" "timezone" {
 		Steps: []resource.TestStep{
 			{Config: config("Europe/Moscow", false, false), Check: check("06", "Europe/Moscow")},
 			{Config: config("Europe/Moscow", false, false), PlanOnly: true},
-			{ResourceName: "onpager_schedule_rotation.timezone", ImportState: true, ImportStateVerify: true, ImportStateVerifyIgnore: []string{"starts_at", "effective_from", "ends_at", "request_timezone"}, ImportStateCheck: scheduleAccImportInstants(map[string]string{"starts_at": "2026-01-05T06:00:00Z", "effective_from": "2026-01-06T06:00:00Z", "ends_at": "2026-01-08T06:00:00Z"}), ImportStateIdFunc: primaryImport},
-			{ResourceName: "onpager_schedule_override.timezone", ImportState: true, ImportStateVerify: true, ImportStateVerifyIgnore: []string{"starts_at", "ends_at", "request_timezone"}, ImportStateCheck: scheduleAccImportInstants(map[string]string{"starts_at": "2026-01-07T06:00:00Z", "ends_at": "2026-01-07T07:00:00Z"}), ImportStateIdFunc: overrideImport},
+			{ResourceName: "onpager_schedule_rotation.timezone", ImportState: true, ImportStateVerify: true, ImportStateVerifyIgnore: []string{"starts_at", "effective_from", "ends_at", "request_timezone"}, ImportStateCheck: scheduleAccImportInstants(map[string]string{"starts_at": "2037-01-05T06:00:00Z", "effective_from": "2037-01-06T06:00:00Z", "ends_at": "2037-01-08T06:00:00Z"}), ImportStateIdFunc: primaryImport},
+			{ResourceName: "onpager_schedule_override.timezone", ImportState: true, ImportStateVerify: true, ImportStateVerifyIgnore: []string{"starts_at", "ends_at", "request_timezone"}, ImportStateCheck: scheduleAccImportInstants(map[string]string{"starts_at": "2037-01-07T06:00:00Z", "ends_at": "2037-01-07T07:00:00Z"}), ImportStateIdFunc: overrideImport},
 			{Config: config("Europe/Moscow", false, true), Check: check("08", "Europe/Moscow")},
 			{Config: config("Europe/Moscow", false, true), PlanOnly: true},
 			{Config: config("UTC", false, true), Check: check("11", "UTC")},
@@ -373,7 +393,7 @@ resource "onpager_schedule_override" "timezone" {
 				if err != nil {
 					t.Fatal(err)
 				}
-				primary.Configuration.StartsAt = "2026-01-05T13:00:00Z"
+				primary.Configuration.StartsAt = "2037-01-05T13:00:00Z"
 				if _, err = c.UpdatePrimaryRotation(t.Context(), scheduleID, primaryID, primary.Revision, primary.EffectiveFrom, primary.Configuration); err != nil {
 					t.Fatal(err)
 				}
@@ -381,14 +401,14 @@ resource "onpager_schedule_override" "timezone" {
 				if err != nil {
 					t.Fatal(err)
 				}
-				override.Configuration.StartsAt = "2026-01-07T13:00:00Z"
-				override.Configuration.EndsAt = "2026-01-07T14:00:00Z"
+				override.Configuration.StartsAt = "2037-01-07T13:00:00Z"
+				override.Configuration.EndsAt = "2037-01-07T14:00:00Z"
 				if _, err = c.UpdateOverrideRotation(t.Context(), scheduleID, overrideID, override.Revision, override.Configuration); err != nil {
 					t.Fatal(err)
 				}
 			}, Config: config("Europe/Moscow", true, true), Check: check("08", "")},
-			{Config: strings.NewReplacer("2026-01-07T11:00:00+03:00", "2026-03-29T02:30:00", "2026-01-07T12:00:00+03:00", "2026-03-29T03:30:00").Replace(config("Europe/Berlin", true, true)), ExpectError: regexp.MustCompile("nonexistent_local_time")},
-			{Config: strings.NewReplacer("2026-01-07T11:00:00+03:00", "2026-10-25T02:30:00", "2026-01-07T12:00:00+03:00", "2026-10-25T03:30:00").Replace(config("Europe/Berlin", true, true)), ExpectError: regexp.MustCompile("ambiguous_local_time")},
+			{Config: strings.NewReplacer("2037-01-07T11:00:00+03:00", "2037-03-29T02:30:00", "2037-01-07T12:00:00+03:00", "2037-03-29T03:30:00").Replace(config("Europe/Berlin", true, true)), ExpectError: regexp.MustCompile("nonexistent_local_time")},
+			{Config: strings.NewReplacer("2037-01-07T11:00:00+03:00", "2037-10-25T02:30:00", "2037-01-07T12:00:00+03:00", "2037-10-25T03:30:00").Replace(config("Europe/Berlin", true, true)), ExpectError: regexp.MustCompile("ambiguous_local_time")},
 			{Config: config("Europe/Moscow", true, true), Check: check("08", "")},
 			{Config: config("Europe/Moscow", true, true), PlanOnly: true},
 		},

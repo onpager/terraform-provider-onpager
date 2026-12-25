@@ -24,6 +24,11 @@ Use a [user webhook contact](user_webhook_contact.md) to bind personal recipient
 values to a `notification` definition. For an `escalation` definition, reference
 its UUID in a `notify_webhook` step of an [escalation chain](escalation_chain.md).
 
+A team webhook has a `channel_id` even when disabled. Tenant notification
+defaults accept only enabled tenant-wide notification webhooks. The definition's `id` identifies
+the webhook for personal contacts and escalation steps. Refresh and import
+read both UUIDs from the same webhook endpoint.
+
 ## Import
 
 Import using `team_uuid/webhook_uuid`. Import reads the exact team-scoped URL,

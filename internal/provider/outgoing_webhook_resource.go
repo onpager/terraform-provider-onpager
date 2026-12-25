@@ -44,6 +44,7 @@ func (r *outgoingWebhookResource) Schema(_ context.Context, _ resource.SchemaReq
 	replace := []planmodifier.String{stringplanmodifier.RequiresReplace()}
 	attrs := map[string]schema.Attribute{
 		"id":             idAttribute(),
+		"channel_id":     schema.StringAttribute{Computed: true, MarkdownDescription: "Delivery channel UUID assigned to this webhook and retained after renaming or disabling it. Only enabled tenant webhooks with purpose `notification` qualify for notification default slots. Use the definition's `id` for personal webhook contacts.", PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()}},
 		"purpose":        schema.StringAttribute{Required: true, MarkdownDescription: "Immutable `notification` or `escalation` purpose. Notification definitions may declare recipient fields; escalation definitions must omit them. Changing purpose replaces this resource.", Validators: []validator.String{notificationTemplateStringRule{values: []string{"notification", "escalation"}}}, PlanModifiers: replace},
 		"display_name":   schema.StringAttribute{Required: true, MarkdownDescription: "Nonblank UTF-8 display name, at most 200 characters, without leading or trailing whitespace. Updated in place; no default."},
 		"enabled":        schema.BoolAttribute{Optional: true, Computed: true, Default: booldefault.StaticBool(true), MarkdownDescription: "Whether the webhook is enabled. Defaults to `true`. Disabled definitions remain readable and can be enabled again. Saving a definition performs no HTTP delivery."},
@@ -204,6 +205,7 @@ func (r *outgoingWebhookResource) Create(ctx context.Context, req resource.Creat
 	if e != nil {
 		if v.Committed && validID(v.ID) {
 			m.id = types.StringValue(v.ID)
+			m.channelID = types.StringNull()
 			m.etag = types.StringNull()
 			if client.ValidOutgoingWebhookETag(v.ETag) {
 				m.etag = types.StringValue(v.ETag)
@@ -258,6 +260,7 @@ func (r *outgoingWebhookResource) Update(ctx context.Context, req resource.Updat
 	if e != nil {
 		if v.Committed {
 			m.id = old.id
+			m.channelID = old.channelID
 			m.etag = types.StringNull()
 			if client.ValidOutgoingWebhookETag(v.ETag) {
 				m.etag = types.StringValue(v.ETag)

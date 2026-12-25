@@ -77,10 +77,19 @@ resource "onpager_team_outgoing_webhook" "team" {
 }
 `, prefix, name, body, name)
 	}
+	channels := map[string]string{}
 	capture := func(s *terraform.State) error {
 		team = s.RootModule().Resources["onpager_team.webhook"].Primary.ID
 		tenantHook = s.RootModule().Resources["onpager_outgoing_webhook.tenant"].Primary.ID
 		teamHook = s.RootModule().Resources["onpager_team_outgoing_webhook.team"].Primary.ID
+		for _, name := range []string{"onpager_outgoing_webhook.tenant", "onpager_team_outgoing_webhook.team"} {
+			row := s.RootModule().Resources[name].Primary
+			channel := row.Attributes["channel_id"]
+			if channel == "" || channel == row.ID || channels[row.ID] != "" && channel != channels[row.ID] {
+				return fmt.Errorf("missing or inconsistent delivery channel for %s", name)
+			}
+			channels[row.ID] = channel
+		}
 		return nil
 	}
 	resource.Test(t, resource.TestCase{ProtoV6ProviderFactories: routingAccFactories(), CheckDestroy: func(s *terraform.State) error {
@@ -103,6 +112,9 @@ resource "onpager_team_outgoing_webhook" "team" {
 			if e != nil {
 				return e
 			}
+			if channels[v.id] != "" && channels[v.id] != got.ChannelID {
+				return fmt.Errorf("retirement changed the delivery channel UUID")
+			}
 			if got.Enabled {
 				return fmt.Errorf("destroy retained enabled outgoing webhook")
 			}
@@ -112,7 +124,7 @@ resource "onpager_team_outgoing_webhook" "team" {
 		{Config: config(false), Check: resource.ComposeTestCheckFunc(capture, resource.TestCheckResourceAttr("onpager_outgoing_webhook.tenant", "enabled", "false"), resource.TestCheckResourceAttr("onpager_team_outgoing_webhook.team", "enabled", "false"))},
 		{ResourceName: "onpager_outgoing_webhook.tenant", ImportState: true, ImportStateVerify: true, ImportStateVerifyIgnore: []string{"request_id", "secrets"}},
 		{ResourceName: "onpager_team_outgoing_webhook.team", ImportState: true, ImportStateVerify: true, ImportStateVerifyIgnore: []string{"request_id"}, ImportStateIdFunc: func(*terraform.State) (string, error) { return team + "/" + teamHook, nil }},
-		{Config: config(true), Check: resource.ComposeTestCheckFunc(resource.TestCheckResourceAttr("onpager_outgoing_webhook.tenant", "display_name", prefix+"-updated"), func(*terraform.State) error {
+		{Config: config(true), Check: resource.ComposeTestCheckFunc(capture, resource.TestCheckResourceAttr("onpager_outgoing_webhook.tenant", "display_name", prefix+"-updated"), func(*terraform.State) error {
 			v, e := c.GetOutgoingWebhook(t.Context(), "", tenantHook)
 			if e != nil {
 				return e

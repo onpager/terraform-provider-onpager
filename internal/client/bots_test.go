@@ -292,3 +292,36 @@ func TestBotReadRejectsMissingTransportDefaultsAndPreservesUnexpectedSuccessIden
 		t.Fatalf("unexpected successful status lost usable identity: %+v %v", v, e)
 	}
 }
+
+func TestBotMattermostSlashSecret(t *testing.T) {
+	in := botInput()
+	in.Configuration = client.BotConfiguration{BaseURL: "https://mattermost.invalid"}
+	in.Secrets["action_secret"] = client.BotSecretChange{Action: "replace", Value: "synthetic-action"}
+	for _, action := range []string{"keep", "delete", "replace"} {
+		change := client.BotSecretChange{Action: action}
+		if action == "replace" {
+			change.Value = "synthetic-slash"
+		}
+		in.Secrets["slash_secret"] = change
+		if err := client.ValidateBotInput("mattermost", in); err != nil {
+			t.Errorf("%s: %v", action, err)
+		}
+	}
+	for _, bad := range []string{"synthetic-action", "synthetic-secret", "synthetic slash"} {
+		in.Secrets["slash_secret"] = client.BotSecretChange{Action: "replace", Value: bad}
+		if err := client.ValidateBotInput("mattermost", in); err == nil || strings.Contains(err.Error(), bad) {
+			t.Error("invalid slash credential accepted or disclosed")
+		}
+	}
+	delete(in.Secrets, "action_secret")
+	in.Secrets["slash_secret"] = client.BotSecretChange{Action: "keep"}
+	if err := client.ValidateBotInput("discord", in); err == nil {
+		t.Error("slash credential allowed for Discord")
+	}
+	c := fixtureClient(t, func(w http.ResponseWriter, _ *http.Request) {
+		io.WriteString(w, `{"id":"`+teamID+`","messenger":"mattermost","display_name":"Passive","public_handle":"","enrollment_url":"","enabled":false,"visibility":"global","addressing_scope":{"kind":"team","id":"team"},"configuration":{"base_url":"https://mattermost.invalid"},"pacing":{"requests":10,"window_ms":1000,"search_requests":0},"team_ids":[],"secret_keys":["action_secret","slash_secret","token"],"runtime":{"state":"disabled"}}`)
+	})
+	if got, err := c.GetBot(t.Context(), teamID); err != nil || len(got.SecretKeys) != 3 {
+		t.Fatalf("failed to read Mattermost credentials metadata: %v", err)
+	}
+}

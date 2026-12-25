@@ -40,8 +40,10 @@ Or use the CLI:
 
 ## Lifecycle
 
-Publication saves the CEL expression, explicit escalation-chain binding and
-active state atomically in a new revision. Writes have no revision precondition.
+Publication saves the CEL expression, chain binding, threshold settings and
+active state atomically in a new revision. A team threshold counts matching
+alerts across groups and requires `allow_after_group_ack = false`. Setting
+`distinct_label` counts distinct nonempty values of that label. Writes have no revision precondition.
 Priority and structured conditions are not supported.
 
 Activation requires an active owner and a valid escalation chain. Publishing

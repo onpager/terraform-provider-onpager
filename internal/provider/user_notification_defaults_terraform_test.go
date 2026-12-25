@@ -28,10 +28,10 @@ func TestUserNotificationDefaultsTerraformLifecycle(t *testing.T) {
 	t.Setenv("TF_ACC_PROVIDER_NAMESPACE", "onpager")
 
 	// Specify the wire contract independently of the provider and its Go DTOs.
-	snapshot := func(contacts, standard, important string, enabled bool) map[string]any {
+	snapshot := func(contacts, standard, important, disaster string, enabled bool) map[string]any {
 		t.Helper()
 		var result map[string]any
-		err := json.Unmarshal([]byte(fmt.Sprintf(`{"enabled":%t,"contacts":%s,"policies":{"default":%s,"important":%s}}`, enabled, contacts, standard, important)), &result)
+		err := json.Unmarshal([]byte(fmt.Sprintf(`{"enabled":%t,"contacts":%s,"policies":{"default":%s,"important":%s,"disaster":%s}}`, enabled, contacts, standard, important, disaster)), &result)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -43,10 +43,11 @@ func TestUserNotificationDefaultsTerraformLifecycle(t *testing.T) {
 	contact := fmt.Sprintf(`[{"id":%q,"channel_id":%q,"display_name":"Test phone","require_verification":true},
 		{"id":%q,"channel_id":%q,"display_name":"Test chat","require_verification":false,"lookup_attribute":"email"}]`, fTeam, fService, fOtherTeam, chatChannel)
 	notify := fmt.Sprintf(`{"configured":true,"steps":[{"kind":"notify","contact_id":%q},{"kind":"wait","wait_seconds":17},{"kind":"notify","contact_id":%q}]}`, fOtherTeam, fTeam)
-	empty := snapshot("[]", unconfigured, unconfigured, false)
-	configuredEmpty := snapshot("[]", emptyPolicy, unconfigured, false)
-	contactOnly := snapshot(contact, unconfigured, unconfigured, false)
-	populated := snapshot(contact, notify, emptyPolicy, true)
+	empty := snapshot("[]", unconfigured, unconfigured, unconfigured, false)
+	configuredEmpty := snapshot("[]", emptyPolicy, unconfigured, unconfigured, false)
+	contactOnly := snapshot(contact, unconfigured, unconfigured, unconfigured, false)
+	disaster := fmt.Sprintf(`{"configured":true,"steps":[{"kind":"notify","contact_id":%q}]}`, fOtherTeam)
+	populated := snapshot(contact, notify, emptyPolicy, disaster, true)
 
 	var mu sync.Mutex
 	saved := configuredEmpty
@@ -105,9 +106,10 @@ resource "onpager_user_notification_defaults" "test" {
    {kind="notify", contact_id=terraform_data.slot.output}
   ]}
   important = {configured=true, steps=[]}
+  disaster = {configured=true, steps=[{kind="notify", contact_id=%q}]}
  }
 }
-`, fTeam, fService, fOtherTeam, chatChannel, fOtherTeam)
+`, fTeam, fService, fOtherTeam, chatChannel, fOtherTeam, fOtherTeam)
 	disabledConfig := header + `
 resource "onpager_user_notification_defaults" "test" {
  enabled = false
@@ -115,6 +117,7 @@ resource "onpager_user_notification_defaults" "test" {
  policies = {
   default = {configured=true, steps=[]}
   important = {configured=false, steps=[]}
+  disaster = {configured=false, steps=[]}
  }
 }`
 	external := func(v map[string]any) func() {
@@ -153,6 +156,7 @@ resource "onpager_user_notification_defaults" "test" {
 				resource.TestCheckResourceAttr(notificationDefaultsAddress, "contacts.0.require_verification", "true"),
 				resource.TestCheckResourceAttr(notificationDefaultsAddress, "contacts.0.lookup_attribute", ""),
 				resource.TestCheckResourceAttr(notificationDefaultsAddress, "policies.default.steps.1.wait_seconds", "17"),
+				resource.TestCheckResourceAttr(notificationDefaultsAddress, "policies.disaster.steps.0.contact_id", fOtherTeam),
 			)},
 			{ResourceName: notificationDefaultsAddress, ImportState: true, ImportStateId: "tenant", ImportStateVerify: true},
 			{PreConfig: external(populated), Config: strings.Replace(config, `display_name="Test phone"`, `display_name="Test phone", lookup_attribute=""`, 1), PlanOnly: true},

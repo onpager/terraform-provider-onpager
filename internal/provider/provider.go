@@ -57,7 +57,7 @@ func (p *OnPagerProvider) Schema(_ context.Context, _ provider.SchemaRequest, re
 			},
 			"timezone": schema.StringAttribute{
 				Optional:            true,
-				MarkdownDescription: "Optional IANA request timezone, such as `Europe/Moscow` or `UTC`. Sends `Onpager-Timezone` for both user PATs and service accounts, overriding the profile for this request without changing stored preferences. Omission or `null` sends no header: user tokens use their profile/tenant default, service accounts use UTC. Empty, invalid and unknown values are errors. The backend interprets local datetime input and formats responses; the provider does not convert time zones. Explicit timestamp offsets still identify absolute instants. Recurrence, source weekdays and storage retain their UTC semantics.",
+				MarkdownDescription: "Optional IANA request timezone, such as `Europe/Moscow` or `UTC`. Sends `Onpager-Timezone` for both user PATs and service accounts, overriding the profile for this request without changing stored preferences. Omission or `null` sends no header: user tokens use their profile/tenant default, service accounts use UTC. Empty, invalid and unknown values are errors. The backend interprets local datetime input and formats responses; the provider does not convert time zones. Explicit timestamp offsets still identify absolute instants. Work calendar intervals use the calendar zone. Recurring primary shifts use the saved recurrence zone.",
 			},
 		},
 	}
@@ -111,7 +111,7 @@ func (*OnPagerProvider) Resources(context.Context) []func() resource.Resource {
 		NewTeamResource, NewServiceResource, NewTeamMembershipResource, NewEscalationChainResource,
 		NewIntegrationResource, NewTeamAlertFilterResource, NewServiceAlertFilterResource,
 		NewEscalationRuleResource, NewTeamAlertChannelResource, NewServiceAlertChannelResource,
-		NewTeamOncallChannelResource, NewWorkCalendarResource, NewWorkCalendarEntryResource,
+		NewTeamOncallChannelResource, NewWorkCalendarResource, NewWorkCalendarEntryResource, NewProductionCalendarYearResource,
 		NewScheduleResource, NewScheduleRotationResource, NewScheduleOverrideResource,
 		NewServiceAccountResource, NewRBACRoleResource, NewUserResource,
 		NewGroupResource, NewGroupMembershipResource, NewOIDCGroupMappingResource,

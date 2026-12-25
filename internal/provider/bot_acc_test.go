@@ -117,7 +117,8 @@ func botAcceptanceConfiguration(prefix, messenger, mode, suffix, baseURL string)
  app_token = { action = "replace", value = "tfacc-passive-synthetic-app" }`
 	case "mattermost":
 		secrets += `
- action_secret = { action = "replace", value = "tfacc-passive-synthetic-action" }`
+ action_secret = { action = "replace", value = "tfacc-passive-synthetic-action" }
+ slash_secret = { action = "replace", value = "tfacc-passive-synthetic-slash" }`
 	}
 	if mode == "webhook" {
 		settings = append(settings, `mode = "webhook"`)

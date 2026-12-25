@@ -14,7 +14,7 @@ import (
 	"github.com/onpager/terraform-provider-onpager/internal/client"
 )
 
-const emptyNotificationTemplate = `{"enabled":false,"contacts":[],"policies":{"default":{"configured":false,"steps":[]},"important":{"configured":false,"steps":[]}}}`
+const emptyNotificationTemplate = `{"enabled":false,"contacts":[],"policies":{"default":{"configured":false,"steps":[]},"important":{"configured":false,"steps":[]},"disaster":{"configured":false,"steps":[]}}}`
 
 func testNotificationTemplate() client.UserNotificationDefaultsInput {
 	wait := int64(30)
@@ -24,6 +24,7 @@ func testNotificationTemplate() client.UserNotificationDefaultsInput {
 		Policies: client.NotificationDefaultPolicies{
 			Default:   client.NotificationDefaultPolicy{Configured: true, Steps: []client.NotificationDefaultStep{{Kind: "notify", ContactID: &slot}, {Kind: "wait", WaitSeconds: &wait}}},
 			Important: client.NotificationDefaultPolicy{Configured: true, Steps: []client.NotificationDefaultStep{}},
+			Disaster:  client.NotificationDefaultPolicy{Configured: true, Steps: []client.NotificationDefaultStep{{Kind: "notify", ContactID: &slot}}},
 		},
 	}
 }
@@ -32,7 +33,7 @@ func TestUserNotificationDefaultsCompleteTemplateAndReset(t *testing.T) {
 	const path = "/v1/settings/user-notification-defaults"
 	template := testNotificationTemplate()
 	bodies := []string{
-		`{"enabled":false,"contacts":[{"id":"` + teamID + `","channel_id":"` + serviceID + `","display_name":"Pager","require_verification":false,"lookup_attribute":"email"}],"policies":{"default":{"configured":true,"steps":[{"kind":"notify","contact_id":"` + teamID + `"},{"kind":"wait","wait_seconds":30}]},"important":{"configured":true,"steps":[]}}}`,
+		`{"enabled":false,"contacts":[{"id":"` + teamID + `","channel_id":"` + serviceID + `","display_name":"Pager","require_verification":false,"lookup_attribute":"email"}],"policies":{"default":{"configured":true,"steps":[{"kind":"notify","contact_id":"` + teamID + `"},{"kind":"wait","wait_seconds":30}]},"important":{"configured":true,"steps":[]},"disaster":{"configured":true,"steps":[{"kind":"notify","contact_id":"` + teamID + `"}]}}}`,
 		emptyNotificationTemplate,
 	}
 	calls := 0
@@ -98,6 +99,7 @@ func TestUserNotificationDefaultsClientRejectsInvalidTemplate(t *testing.T) {
 			id := serviceID
 			v.Policies.Default.Steps[0].ContactID = &id
 		}},
+		{"disaster steps without configuration", func(v *client.UserNotificationDefaultsInput) { v.Policies.Disaster.Configured = false }},
 		{"unconfigured steps", func(v *client.UserNotificationDefaultsInput) { v.Policies.Default.Configured = false }},
 		{"wait seconds", func(v *client.UserNotificationDefaultsInput) { *v.Policies.Default.Steps[1].WaitSeconds = maxWait + 1 }},
 		{"notify and wait", func(v *client.UserNotificationDefaultsInput) {
@@ -127,6 +129,7 @@ func TestUserNotificationDefaultsClientPreservesIntentOnMalformedReceipts(t *tes
 		{"missing enabled", strings.Replace(valid, `"enabled":false,`, "", 1)},
 		{"null revision", strings.Replace(valid, `"revision":2`, `"revision":null`, 1)},
 		{"missing verification", strings.Replace(valid, `"require_verification":false,`, "", 1)},
+		{"missing disaster", strings.Replace(valid, `"disaster":`, `"missing":`, 1)},
 		{"missing policy", strings.Replace(valid, `,"important":{"configured":true,"steps":[]}`, "", 1)},
 		{"missing configured", strings.Replace(valid, `"configured":true,`, "", 1)},
 		{"null steps", strings.Replace(valid, `"steps":[]`, `"steps":null`, 1)},
@@ -166,5 +169,15 @@ func TestUserNotificationDefaultsClientFailedWritesAreSanitized(t *testing.T) {
 	cancel()
 	if _, err := c.GetUserNotificationDefaults(ctx); !errors.Is(err, context.Canceled) {
 		t.Fatal("lost request cancellation", err)
+	}
+}
+
+func TestUserNotificationDefaultsDisasterOnlyRequiresImport(t *testing.T) {
+	c := fixtureClient(t, func(w http.ResponseWriter, _ *http.Request) {
+		io.WriteString(w, `{"enabled":false,"revision":7,"contacts":[],"policies":{"default":{"configured":false,"steps":[]},"important":{"configured":false,"steps":[]},"disaster":{"configured":true,"steps":[]}}}`)
+	})
+	current, err := c.GetUserNotificationDefaults(t.Context())
+	if err != nil || current.IsEmpty() {
+		t.Fatalf("explicitly empty disaster policy was not recognized as saved content: %v", err)
 	}
 }

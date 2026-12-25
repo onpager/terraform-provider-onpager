@@ -23,11 +23,11 @@ func inhibitionMatchers(source, target string) types.Set {
 }
 func inhibitionValues() map[string]attr.Value {
 	return map[string]attr.Value{
-		"id": types.StringValue(fTeam), "revision": types.Int64Value(7), "name": types.StringValue("Passive"), "source_expression": types.StringValue("false"), "target_expression": types.StringValue("false"), "matchers": inhibitionMatchers(" app/name ", "target.name"), "resolved_target_action": types.StringValue("keep"), "enabled": types.BoolValue(false), "index_state": types.StringValue("ready"),
+		"id": types.StringValue(fTeam), "revision": types.Int64Value(7), "name": types.StringValue("Passive"), "source_expression": types.StringValue("false"), "target_expression": types.StringValue("false"), "matchers": inhibitionMatchers(" app/name ", "target.name"), "source_wait_seconds": types.Int64Value(3600), "resolved_target_action": types.StringValue("keep"), "enabled": types.BoolValue(false), "index_state": types.StringValue("ready"),
 	}
 }
 func inhibitionBody(revision int64, enabled bool) string {
-	return fmt.Sprintf(`{"id":%q,"revision":%d,"name":"Passive","source_expression":"false","target_expression":"false","matchers":[{"source":" app/name ","target":"target.name"}],"resolved_target_action":"keep","enabled":%t,"index_state":"ready","author":{"user_id":null,"service_account_id":%q},"created_at":"2026-11-04T00:00:00Z","updated_at":"2026-11-04T00:00:00Z"}`, fTeam, revision, enabled, fService)
+	return fmt.Sprintf(`{"id":%q,"revision":%d,"name":"Passive","source_expression":"false","target_expression":"false","matchers":[{"source":" app/name ","target":"target.name"}],"resolved_target_action":"keep","source_wait_seconds":3600,"enabled":%t,"index_state":"ready","author":{"user_id":null,"service_account_id":%q},"created_at":"2026-11-04T00:00:00Z","updated_at":"2026-11-04T00:00:00Z"}`, fTeam, revision, enabled, fService)
 }
 
 func TestInhibitionResourceAtomicDisabledCreateAndOwnRevisionUpdate(t *testing.T) {
@@ -42,7 +42,7 @@ func TestInhibitionResourceAtomicDisabledCreateAndOwnRevisionUpdate(t *testing.T
 			}
 			var b map[string]json.RawMessage
 			json.NewDecoder(q.Body).Decode(&b)
-			if string(b["enabled"]) != "false" || len(b) != 6 || string(b["matchers"]) != `[{"source":" app/name ","target":"target.name"}]` {
+			if string(b["enabled"]) != "false" || len(b) != 7 || string(b["source_wait_seconds"]) != "3600" || string(b["matchers"]) != `[{"source":" app/name ","target":"target.name"}]` {
 				t.Fatal("lost false/literal keys")
 			}
 			w.WriteHeader(201)
@@ -53,7 +53,7 @@ func TestInhibitionResourceAtomicDisabledCreateAndOwnRevisionUpdate(t *testing.T
 			}
 			var b map[string]json.RawMessage
 			json.NewDecoder(q.Body).Decode(&b)
-			if string(b["enabled"]) != "true" {
+			if string(b["enabled"]) != "true" || string(b["source_wait_seconds"]) != "3600" {
 				t.Fatal("enable not in replacement")
 			}
 			fmt.Fprintf(w, `{"id":%q,"revision":8}`, fTeam)

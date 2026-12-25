@@ -36,7 +36,7 @@ func (*escalationChainResource) ModifyPlan(ctx context.Context, req resource.Mod
 			continue
 		}
 		planned[i].Importance = types.StringNull()
-		if c.Kind.ValueString() == "notify_user" || c.Kind.ValueString() == "notify_oncall" {
+		if chainUsesImportance(c.Kind.ValueString()) {
 			planned[i].Importance = types.StringValue("default")
 		}
 	}

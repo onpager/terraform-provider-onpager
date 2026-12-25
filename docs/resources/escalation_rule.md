@@ -14,11 +14,14 @@ Manage one team's CEL escalation rule, target escalation chain and active state.
 
 ```terraform
 resource "onpager_escalation_rule" "example" {
-  team_id    = var.team_id
-  name       = "Route production"
-  cel_source = "false"
-  chain_id   = var.chain_id
-  active     = true
+  team_id         = var.team_id
+  name            = "Route production"
+  cel_source      = "false"
+  chain_id        = var.chain_id
+  threshold_scope = "team"
+  min_count       = 3
+  distinct_label  = "instance"
+  active          = true
 }
 
 variable "team_id" {
@@ -45,6 +48,10 @@ variable "chain_id" {
 ### Optional
 
 - `active` (Boolean) Desired active state, published atomically with content. Defaults to `true`. Inactive definitions remain readable and in state; a later apply reconciles this setting.
+- `allow_after_group_ack` (Boolean) Allow a new escalation for an acknowledged group. Omission or null selects false. Must be false for team thresholds.
+- `distinct_label` (String) Literal label key of at most 256 UTF-8 bytes for counting distinct nonempty values. Omission, null, or an empty string counts matching alerts.
+- `min_count` (Number) Minimum eligible alerts or distinct nonempty label values required to start and sustain the chain. Range 1 through 2147483647. Omission or null selects 1.
+- `threshold_scope` (String) Count matching alerts per group (default on omission or null) or across the owning team (`team`). Changing scope can stop an active escalation.
 
 ### Read-Only
 
@@ -73,8 +80,10 @@ terraform import onpager_escalation_rule.example 11111111-1111-4111-8111-1111111
 
 ## Lifecycle
 
-Publication saves the CEL expression, explicit escalation-chain binding and
-active state atomically in a new revision. Writes have no revision precondition.
+Publication saves the CEL expression, chain binding, threshold settings and
+active state atomically in a new revision. A team threshold counts matching
+alerts across groups and requires `allow_after_group_ack = false`. Setting
+`distinct_label` counts distinct nonempty values of that label. Writes have no revision precondition.
 Priority and structured conditions are not supported.
 
 Activation requires an active owner and a valid escalation chain. Publishing

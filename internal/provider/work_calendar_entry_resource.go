@@ -2,8 +2,11 @@ package provider
 
 import (
 	"context"
+	"errors"
+	"reflect"
 	"strings"
 
+	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
@@ -19,18 +22,38 @@ func (*workCalendarEntryResource) Metadata(_ context.Context, req resource.Metad
 	resp.TypeName = req.ProviderTypeName + "_work_calendar_entry"
 }
 func (*workCalendarEntryResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
-	resp.Schema = schema.Schema{MarkdownDescription: "Manage one work calendar entry with its own UUID and revision.", Attributes: map[string]schema.Attribute{
-		"id": idAttribute(), "request_timezone": temporalTimezoneAttribute(), "team_id": workCalendarScope("Owning team UUID."), "calendar_id": workCalendarScope("Owning calendar UUID."), "revision": schema.Int64Attribute{Computed: true, MarkdownDescription: "Entry revision used in strong numeric `If-Match` for replacing or deleting this exception. Independent of parent settings and sibling entries; stale revisions report a conflict."}, "name": workCalendarNameAttribute("Exception name; it does not identify the entry."),
-		"effect": schema.StringAttribute{Required: true, MarkdownDescription: "Calendar effect: `working` or `non_working`.", Validators: []validator.String{enumRule{"working", "non_working"}}}, "rule_type": schema.StringAttribute{Required: true, MarkdownDescription: "Exception rule: `date` requires start_date; `date_range` requires start_date and end_date; `datetime_interval` requires starts_at and ends_at; `weekly` requires weekdays; `yearly` requires month and day. Only weekly/yearly accept optional date bounds and clock.", Validators: []validator.String{enumRule{"date", "date_range", "datetime_interval", "weekly", "yearly"}}},
-		"start_date": schema.StringAttribute{Optional: true, MarkdownDescription: "Source UTC date in `YYYY-MM-DD` format. Required for `date` and `date_range`; optional inclusive lower bound for `weekly` and `yearly`. Empty strings are invalid."}, "end_date": schema.StringAttribute{Optional: true, MarkdownDescription: "Inclusive source UTC date in `YYYY-MM-DD` format. Required for `date_range`; optional upper bound for `weekly` and `yearly`. Must not precede `start_date`; empty strings are invalid."},
-		"starts_at": schema.StringAttribute{Optional: true, MarkdownDescription: "Start instant, required only for `datetime_interval`. Use local `YYYY-MM-DDTHH:mm:ss` or RFC3339 with an explicit offset, at most six fractional digits (microsecond precision). Local values use the provider request timezone; the backend resolves them and rejects DST gaps or ambiguity. Must precede `ends_at`; empty strings are invalid. Equivalent instants retain configured state. Changing an explicit provider timezone plans an update for local inputs."}, "ends_at": schema.StringAttribute{Optional: true, MarkdownDescription: "Exclusive end instant, required only for `datetime_interval`. Use local `YYYY-MM-DDTHH:mm:ss` or RFC3339 with an explicit offset, at most six fractional digits (microsecond precision). Local values use the provider request timezone; the backend resolves them and rejects DST gaps or ambiguity. Must follow `starts_at`; empty strings are invalid. Equivalent instants retain configured state. Changing an explicit provider timezone plans an update for local inputs."},
-		"weekdays": schema.SetAttribute{Optional: true, ElementType: types.StringType, MarkdownDescription: "Nonempty set of source UTC weekdays: `MO`, `TU`, `WE`, `TH`, `FR`, `SA`, `SU`. Required only for `weekly`; an empty set is invalid."}, "month": schema.Int64Attribute{Optional: true, MarkdownDescription: "Source UTC month from 1 through 12. Required only for `yearly`; zero is invalid. Must form a valid date with `day`."}, "day": schema.Int64Attribute{Optional: true, MarkdownDescription: "Source UTC day of month, required only for `yearly`. Must form a valid date with `month`, including February 29; zero is invalid."},
-		"clock": schema.SingleNestedAttribute{Optional: true, MarkdownDescription: "Dated recurring clock accepted only for weekly/yearly. Omission or null means the entire source UTC day. Source weekdays/month/day retain UTC identities. The backend must resolve all windows to one uniform whole-second UTC clock and duration fitting the source day; DST errors remain backend diagnostics.", Attributes: map[string]schema.Attribute{
-			"reference_date": schema.StringAttribute{Required: true, MarkdownDescription: "Explicit fixed UTC source date: 2024-01-01 for weekly, or the selected yearly month/day in leap year 2024."},
-			"windows":        schema.SetNestedAttribute{Required: true, MarkdownDescription: "One through seven whole-second dated windows, covering the selected source days. Local datetimes and explicit RFC3339 offsets are sent unchanged. The displayed local date may differ from its source UTC weekday/date.", NestedObject: schema.NestedAttributeObject{Attributes: workCalendarWindowAttributes()}},
+	resp.Schema = schema.Schema{MarkdownDescription: "Manage one local calendar exception by UUID and its own revision.", Attributes: map[string]schema.Attribute{
+		"id":            idAttribute(),
+		"team_id":       workCalendarScope("Owning team UUID."),
+		"calendar_id":   workCalendarScope("Owning calendar UUID."),
+		"calendar_zone": schema.StringAttribute{Required: true, MarkdownDescription: "Expected IANA zone of the parent calendar. Reference its `calendar_zone` directly. All creates and updates check this zone, including absolute intervals. A mismatch returns `409 calendar_zone_mismatch`."},
+		"revision":      schema.Int64Attribute{Computed: true, MarkdownDescription: "Entry revision used for the strong numeric `If-Match` on replacement and deletion, independent of parent settings and sibling entries."},
+		"name":          workCalendarNameAttribute("Exception name."),
+		"effect":        schema.StringAttribute{Required: true, MarkdownDescription: "Apply `working` or `non_working` time.", Validators: []validator.String{enumRule{"working", "non_working"}}},
+		"rule_type":     schema.StringAttribute{Required: true, MarkdownDescription: "Choose `date` for one calendar day, `date_range` for inclusive dates, `datetime_interval` for absolute instants, `weekly` for a weekday set or `yearly` for a month and day. Omit inapplicable fields.", Validators: []validator.String{enumRule{"date", "date_range", "datetime_interval", "weekly", "yearly"}}},
+		"start_date":    schema.StringAttribute{Optional: true, MarkdownDescription: "Inclusive date in `calendar_zone` as `YYYY-MM-DD`. Required for `date` and `date_range`. Optional lower bound for `weekly` and `yearly`."},
+		"end_date":      schema.StringAttribute{Optional: true, MarkdownDescription: "Inclusive date in `calendar_zone` as `YYYY-MM-DD`. Required for `date_range`. Optional upper bound for `weekly` and `yearly`. Cannot precede `start_date`."},
+		"starts_at":     schema.StringAttribute{Optional: true, MarkdownDescription: "Inclusive start for `datetime_interval` only. Requires RFC3339 with `Z` or an explicit offset and at most six fractional digits. Calendars linked to schedules require whole seconds. Equivalent instants preserve the configured spelling."},
+		"ends_at":       schema.StringAttribute{Optional: true, MarkdownDescription: "Exclusive end for `datetime_interval` only. Must follow `starts_at` and use the same RFC3339 precision and explicit offset rules."},
+		"weekdays":      schema.SetAttribute{Optional: true, ElementType: types.StringType, MarkdownDescription: "One to seven calendar-local weekday codes from `MO`, `TU`, `WE`, `TH`, `FR`, `SA`, `SU`. Required only for `weekly`."},
+		"month":         schema.Int64Attribute{Optional: true, MarkdownDescription: "Calendar month from 1 through 12, required only for `yearly`."},
+		"day":           schema.Int64Attribute{Optional: true, MarkdownDescription: "Calendar day from 1 through 31, required only for `yearly`. Must exist in `month`. February 29 is supported."},
+		"clock": schema.SingleNestedAttribute{Optional: true, MarkdownDescription: "Local clock for `weekly` and `yearly` only. Omit or set to null for the full calendar day.", Attributes: map[string]schema.Attribute{
+			"start_time":       schema.StringAttribute{Required: true, MarkdownDescription: "Start in the parent calendar zone as `HH:MM:SS` from `00:00:00` through `23:59:59`."},
+			"duration_seconds": schema.Int64Attribute{Required: true, MarkdownDescription: "Duration of 1 through 86400 wall-clock seconds, ending no later than local midnight."},
 		}},
 	}}
 }
+
+func calendarEntryWriteError(d *diag.Diagnostics, operation string, err error) {
+	var api *client.APIError
+	if errors.As(err, &api) && api.StatusCode == 409 && api.Code == "calendar_zone_mismatch" {
+		d.AddError("Work calendar zone changed", "OnPager returned 409 calendar_zone_mismatch. Refresh the parent calendar and review the local dates and hours before applying a new plan.")
+		return
+	}
+	apiDiagnostic(d, operation, err)
+}
+
 func (r *workCalendarEntryResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
 	var plan workCalendarEntryModel
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
@@ -43,45 +66,40 @@ func (r *workCalendarEntryResource) Create(ctx context.Context, req resource.Cre
 		return
 	}
 	v, err := r.client.CreateWorkCalendarEntry(ctx, plan.TeamID.ValueString(), plan.CalendarID.ValueString(), in)
-	if err != nil {
-		if validID(v.ID) && v.CalendarID == plan.CalendarID.ValueString() {
-			plan.ID = types.StringValue(v.ID)
-			resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
-		}
-		apiDiagnostic(&resp.Diagnostics, "create OnPager calendar entry", err)
-		return
-	}
-	plan.ID = types.StringValue(v.ID)
-	plan.Revision = types.Int64Value(v.Revision)
-	plan.RequestTimezone = temporalRequestTimezone(r.client.Timezone(), plan.StartsAt, plan.EndsAt, plan.Clock)
-	resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
-	if resp.Private != nil {
-		temporalBindings{}.store(ctx, resp.Private, &resp.Diagnostics)
-	}
-	if v.Clock != nil && !workCalendarClockProjectionMatches(ctx, plan.Clock, v.Clock) {
-		v, err = r.client.GetWorkCalendarEntry(ctx, plan.TeamID.ValueString(), plan.CalendarID.ValueString(), v.ID)
-		if err != nil {
-			apiDiagnostic(&resp.Diagnostics, "read created OnPager calendar entry source declaration", err)
-			return
-		}
-		if !temporalConfirmRevision(plan.Revision.ValueInt64(), v.Revision, &resp.Diagnostics) {
-			return
-		}
-	}
-	next, err := workCalendarEntryState(ctx, plan.TeamID.ValueString(), v)
-	if err != nil {
+	if validID(v.ID) && v.CalendarID == plan.CalendarID.ValueString() {
 		plan.ID = types.StringValue(v.ID)
-		plan.Revision = types.Int64Value(v.Revision)
+		plan.Revision = workCalendarNullableInt(v.Revision)
 		resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
-		apiDiagnostic(&resp.Diagnostics, "store OnPager calendar entry", err)
+	}
+	if err != nil {
+		calendarEntryWriteError(&resp.Diagnostics, "create OnPager calendar entry", err)
 		return
 	}
-	binding := temporalBindings{}
-	next = workCalendarEntryReconcileState(ctx, plan, next, binding, true)
-	resp.Diagnostics.Append(resp.State.Set(ctx, next)...)
-	if resp.Private != nil {
-		binding.store(ctx, resp.Private, &resp.Diagnostics)
+	confirmCalendarEntry(ctx, plan, in, v, &resp.Diagnostics)
+}
+
+// Compare equivalent instants and unordered weekdays in the same form that
+// a subsequent refresh would use. Retain the committed plan on mismatch.
+func confirmCalendarEntry(ctx context.Context, plan workCalendarEntryModel, in client.WorkCalendarEntryInput, v client.WorkCalendarEntry, d *diag.Diagnostics) {
+	next, err := calendarEntryResult(ctx, plan, v)
+	if err != nil {
+		apiDiagnostic(d, "store OnPager calendar entry", err)
+		return
 	}
+	actual, err := workCalendarEntryInput(ctx, next)
+	if err != nil || !reflect.DeepEqual(in, actual) {
+		d.AddError("Unconfirmed calendar entry", "OnPager returned a different configuration after the write. Refresh and review the parent zone and entry before retrying.")
+	}
+}
+
+func calendarEntryResult(ctx context.Context, prior workCalendarEntryModel, v client.WorkCalendarEntry) (workCalendarEntryModel, error) {
+	next, err := workCalendarEntryState(ctx, prior.TeamID.ValueString(), v)
+	if err != nil {
+		return next, err
+	}
+	next.StartsAt = workCalendarEquivalentInstant(prior.StartsAt, v.StartsAt)
+	next.EndsAt = workCalendarEquivalentInstant(prior.EndsAt, v.EndsAt)
+	return next, nil
 }
 func (r *workCalendarEntryResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
 	var state workCalendarEntryModel
@@ -98,20 +116,12 @@ func (r *workCalendarEntryResource) Read(ctx context.Context, req resource.ReadR
 		apiDiagnostic(&resp.Diagnostics, "read OnPager calendar entry", err)
 		return
 	}
-	next, err := workCalendarEntryState(ctx, state.TeamID.ValueString(), v)
+	next, err := calendarEntryResult(ctx, state, v)
 	if err != nil {
 		apiDiagnostic(&resp.Diagnostics, "read OnPager calendar entry", err)
 		return
 	}
-	binding := temporalLoad(ctx, req.Private, &resp.Diagnostics)
-	if resp.Diagnostics.HasError() {
-		return
-	}
-	next = workCalendarEntryReconcileState(ctx, state, next, binding, false)
 	resp.Diagnostics.Append(resp.State.Set(ctx, next)...)
-	if resp.Private != nil {
-		binding.store(ctx, resp.Private, &resp.Diagnostics)
-	}
 }
 func (r *workCalendarEntryResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
 	var plan, state workCalendarEntryModel
@@ -127,40 +137,13 @@ func (r *workCalendarEntryResource) Update(ctx context.Context, req resource.Upd
 	}
 	v, err := r.client.UpdateWorkCalendarEntry(ctx, state.TeamID.ValueString(), state.CalendarID.ValueString(), state.ID.ValueString(), state.Revision.ValueInt64(), in)
 	if err != nil {
-		apiDiagnostic(&resp.Diagnostics, "update OnPager calendar entry", err)
+		calendarEntryWriteError(&resp.Diagnostics, "update OnPager calendar entry", err)
 		return
 	}
 	plan.ID = state.ID
 	plan.Revision = types.Int64Value(v.Revision)
-	plan.RequestTimezone = temporalRequestTimezone(r.client.Timezone(), plan.StartsAt, plan.EndsAt, plan.Clock)
 	resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
-	if resp.Private != nil {
-		temporalBindings{}.store(ctx, resp.Private, &resp.Diagnostics)
-	}
-	if v.Clock != nil && !workCalendarClockProjectionMatches(ctx, plan.Clock, v.Clock) {
-		v, err = r.client.GetWorkCalendarEntry(ctx, state.TeamID.ValueString(), state.CalendarID.ValueString(), state.ID.ValueString())
-		if err != nil {
-			apiDiagnostic(&resp.Diagnostics, "read updated OnPager calendar entry source declaration", err)
-			return
-		}
-		if !temporalConfirmRevision(plan.Revision.ValueInt64(), v.Revision, &resp.Diagnostics) {
-			return
-		}
-	}
-	next, err := workCalendarEntryState(ctx, state.TeamID.ValueString(), v)
-	if err != nil {
-		plan.ID = state.ID
-		plan.Revision = types.Int64Value(v.Revision)
-		resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
-		apiDiagnostic(&resp.Diagnostics, "store OnPager calendar entry", err)
-		return
-	}
-	binding := temporalBindings{}
-	next = workCalendarEntryReconcileState(ctx, plan, next, binding, true)
-	resp.Diagnostics.Append(resp.State.Set(ctx, next)...)
-	if resp.Private != nil {
-		binding.store(ctx, resp.Private, &resp.Diagnostics)
-	}
+	confirmCalendarEntry(ctx, plan, in, v, &resp.Diagnostics)
 }
 func (r *workCalendarEntryResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
 	var state workCalendarEntryModel
@@ -195,17 +178,4 @@ func (*workCalendarEntryResource) ValidateConfig(ctx context.Context, req resour
 	if _, err := workCalendarEntryInput(ctx, config); err != nil {
 		apiDiagnostic(&resp.Diagnostics, "configure OnPager calendar entry", err)
 	}
-}
-
-func (r *workCalendarEntryResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
-	if req.Plan.Raw.IsNull() || r.client == nil {
-		return
-	}
-	var values workCalendarEntryModel
-	resp.Diagnostics.Append(req.Plan.Get(ctx, &values)...)
-	if resp.Diagnostics.HasError() {
-		return
-	}
-	zone := temporalRequestTimezone(r.client.Timezone(), values.StartsAt, values.EndsAt, values.Clock)
-	temporalPlanTimezone(ctx, req, resp, zone, "revision")
 }

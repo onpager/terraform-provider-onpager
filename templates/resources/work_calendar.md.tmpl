@@ -22,9 +22,9 @@ description: |-
 
 ## Import
 
-Import using `team_uuid/calendar_uuid`. Import reads the calendar in the fixed
-reference week and adopts explicit-offset dated windows. Configure those
-returned windows to avoid changing settings after import.
+Import using `team_uuid/calendar_uuid`. The provider reads the calendar's
+declaration by UUID. Copy its local schedules and `calendar_zone` into the
+configuration before applying changes.
 
 {{- if .HasImportIDConfig }}
 
@@ -43,47 +43,38 @@ Or use the CLI:
 
 This resource owns calendar settings. Use `onpager_work_calendar_entry` for
 individual calendar entries. Settings updates do not replace entries. Updates
-and archival use the settings revision; aggregate revisions are informational.
+and archival use the settings revision. The aggregate revision is informational.
 Conflicts retain state and require a new plan.
 
 Destroy archives the calendar, preserving its UUID, entries and historical
 references. Active escalation chains or enabled schedules can block archival
-with `calendar_in_use`; remove their links explicitly. A confirmed archive or
+with `calendar_in_use`. Remove their links explicitly. A confirmed archive or
 direct `404 not_found` removes the resource from state. Archive restoration is
 unsupported.
 
 Production-calendar countries must exist even when inheritance is disabled. The
 provider does not download production calendars.
 
-## Dated windows and timezone
+## Local schedules
 
-Weekly declarations use explicit dated windows with fixed source Monday
-`2024-01-01`. Each schedule object contains `reference_date` and an `intervals`
-set; use `intervals = []` to clear it. Weekday and working-weekend selectors
-refer to UTC source days. A Sunday source window can display on local Monday.
-The API validates that the supplied instants fit the fixed UTC source week.
+Declare all seven days of `base_schedule` and both days of
+`working_weekend_schedule`. Set a day to `[]` to close it. Use local
+`HH:MM` times and split overnight hours at midnight, ending the first
+interval at `24:00` and starting the next day at `00:00`. The API merges
+overlapping or touching intervals. Combine them and sort each day's list
+by start time before applying.
 
-Local `YYYY-MM-DDTHH:mm:ss` inputs are sent unchanged and resolved by the API in
-the provider request `timezone`. RFC3339 values with `Z` or an explicit offset
-identify absolute instants. The API stores UTC, returns offset timestamps and
-rejects ambiguous or nonexistent local times. Windows require exact minute
-precision. The fixed reference week defines recurring UTC hours even when its
-zone offset differs from another season; it does not define local-time
-recurrence.
-
-State preserves configured windows while their authoritative API instants remain
-equivalent, including responses with different offsets or fragments split at
-midnight. Changed intervals appear as drift. Configured windows and private
-server timestamp bindings persist in Terraform state.
-
-Changing an explicit provider `timezone` plans an update through computed
-`request_timezone` when windows contain local values. Apply sends the same local
-strings in the new zone; refresh preserves stored instants. Explicit-offset-only
-windows do not require a write when the request zone changes. Omitted provider
-timezone follows the API actor's default without explicit zone tracking.
+The calendar's `calendar_zone` determines the local dates and hours for the
+calendar and its exceptions, including across daylight saving transitions.
+A change to the provider's request `timezone` or to the caller's profile
+leaves these hours unchanged. Review all exceptions before changing
+`calendar_zone`. Settings updates replace the entire declaration and leave
+entry ownership separate.
 
 ## Permissions
 
 Requires owning-team grants `team_work_calendars.read`,
 `team_work_calendars.create`, `team_work_calendars.update` and
-`team_work_calendars.delete`. Service accounts require explicit native grants.
+`team_work_calendars.delete`. Selecting a new unlinked custom country also
+requires `production_calendars.read`. Service accounts require explicit
+native grants.

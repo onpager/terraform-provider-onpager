@@ -2,7 +2,7 @@ resource "onpager_escalation_chain" "example" {
   team_id = var.team_id
   name    = "Primary escalation"
   steps = [
-    { kind = "notify_user", target_user_id = var.user_id },
+    { kind = "notify_user", target_user_id = var.user_id, importance = "disaster" },
     { kind = "wait", wait_seconds = 60 },
     { kind = "notify_channel", channel_sources = ["service", "team"] },
     { kind = "repeat" },

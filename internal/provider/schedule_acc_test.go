@@ -99,7 +99,7 @@ func TestAccScheduleSettings(t *testing.T) {
 		if err := scheduleAccRequest(context.Background(), endpoint, token, "GET", overrideRoute(), nil, 0, &v); err != nil {
 			return err
 		}
-		if v.ID != overrideID || v.ScheduleID != id || v.DeletedAt != nil || v.Revision != 1 || v.Configuration == nil || v.Configuration.Configuration.UserID != user || v.Configuration.Configuration.StartsAt != "2026-01-05T09:00:07Z" || v.Configuration.Configuration.EndsAt != "2026-01-05T10:00:07Z" {
+		if v.ID != overrideID || v.ScheduleID != id || v.DeletedAt != nil || v.Revision != 1 || v.Configuration == nil || v.Configuration.Configuration.UserID != user || v.Configuration.Configuration.StartsAt != "2037-01-05T09:00:07Z" || v.Configuration.Configuration.EndsAt != "2037-01-05T10:00:07Z" {
 			return fmt.Errorf("unmanaged override/history changed")
 		}
 		return nil
@@ -113,7 +113,7 @@ func TestAccScheduleSettings(t *testing.T) {
 				t.Error(err)
 				return
 			}
-			if err := scheduleAccRequest(context.Background(), endpoint, token, "DELETE", overrideRoute()+"?mode=all", nil, v.Revision, nil); err != nil {
+			if err := scheduleAccRequest(context.Background(), endpoint, token, "DELETE", overrideRoute()+"/declaration", nil, v.Revision, nil); err != nil {
 				t.Error(err)
 				return
 			}
@@ -182,7 +182,7 @@ resource "onpager_schedule" "sibling" {
 				var receipt struct {
 					ID string `json:"rotation_id"`
 				}
-				if err := scheduleAccRequest(t.Context(), endpoint, token, "POST", "/v1/schedules/"+id+"/override-rotations", map[string]any{"user_id": user, "starts_at": "2026-01-05T09:00:07Z", "ends_at": "2026-01-05T10:00:07Z"}, 0, &receipt); err != nil {
+				if err := scheduleAccRequest(t.Context(), endpoint, token, "POST", "/v1/schedules/"+id+"/override-rotations", map[string]any{"target": map[string]string{"kind": "schedule"}, "user_id": user, "starts_at": "2037-01-05T09:00:07Z", "ends_at": "2037-01-05T10:00:07Z"}, 0, &receipt); err != nil {
 					t.Fatal(err)
 				}
 				overrideID = receipt.ID

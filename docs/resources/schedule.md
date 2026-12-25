@@ -14,9 +14,17 @@ Manage an OnPager schedule's settings independently of its rotations, overrides 
 
 ```terraform
 resource "onpager_schedule" "example" {
-  team_id = var.team_id
-  name    = "Operations"
-  enabled = true
+  team_id          = var.team_id
+  name             = "Operations"
+  enabled          = true
+  work_calendar_id = var.work_calendar_id
+  calendar_usage   = "working_hours"
+}
+
+variable "work_calendar_id" {
+  description = "Optional work calendar UUID from the owning team."
+  type        = string
+  default     = null
 }
 
 variable "team_id" {
@@ -35,6 +43,7 @@ variable "team_id" {
 
 ### Optional
 
+- `calendar_usage` (String) How the linked calendar affects primary rotations. The default `working_hours` limits coverage to working intervals. Use `workload_only` to classify time without limiting coverage. It requires `work_calendar_id`. Removing the calendar resets the mode to `working_hours`.
 - `enabled` (Boolean) Whether the schedule is enabled. Defaults to `true`. Disabled schedules remain in state and can be re-enabled. Import and refresh do not change this setting.
 - `work_calendar_id` (String) Work-calendar UUID belonging to the same team. Must be a nonzero canonical lowercase UUID when set. Omission or `null` clears the link. Referenced calendar entries must use whole-second boundaries.
 
@@ -42,6 +51,7 @@ variable "team_id" {
 
 - `id` (String) Stable nonzero canonical lowercase OnPager UUID.
 - `revision` (Number) Schedule settings revision used in strong numeric `If-Match` for updates and disable. Independent of rotation and override changes; stale settings report a conflict.
+- `workload_zone` (String) IANA time zone captured from the creating request. OnPager uses it for workload calculations when no calendar is linked.
 
 ## Import
 
@@ -73,8 +83,15 @@ Creation requires an active team and initially creates an enabled schedule. With
 `enabled = false`, the provider saves the identity before disabling it. A failed
 disable retains state and reports an error. Renames, calendar changes and
 enabling require an active owner. Re-enabling with a retired calendar link is
-rejected; clear or replace the link explicitly. Linked calendar entries must use
+rejected. Clear or replace the link explicitly. Linked calendar entries must use
 whole-second boundaries.
+
+With a linked calendar, `calendar_usage = "working_hours"` limits primary
+coverage to working intervals. Use `"workload_only"` to classify time worked
+without changing coverage. Removing the calendar restores `"working_hours"`.
+Without a calendar, workload calculations use the schedule's `workload_zone`.
+A calendar change applies to later shifts. A shift that has already started
+keeps its calendar settings, including any parts after a break.
 
 Destroy disables the schedule, including under an inactive owner, retaining its
 UUID, rotations, overrides and history. Disabled schedules remain readable and
@@ -82,8 +99,7 @@ can be re-enabled.
 
 Concurrent settings changes report a conflict and require a new plan. The
 provider does not retry with a newer revision. Only confirmed absence removes
-state; authorization, transport, identity and malformed-response errors retain
-it.
+state. Authorization, transport, identity and malformed-response errors retain it.
 
 ## Permissions
 

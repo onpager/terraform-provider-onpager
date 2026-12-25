@@ -3,53 +3,66 @@ package client_test
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
+	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/onpager/terraform-provider-onpager/internal/client"
 )
 
+const testCalendarConfig = `{"name":"Work","calendar_zone":"Europe/Berlin","shorten_minutes":0,"base_schedule":{"MO":[],"TU":[],"WE":[],"TH":[],"FR":[],"SA":[],"SU":[{"start":"02:10","end":"02:50"}]},"working_weekend_schedule":{"SA":[{"start":"23:00","end":"24:00"}],"SU":[]},"production_country_code":"RU","inherit_production_calendar":false}`
+const testEntryConfig = `{"name":"Holiday","calendar_zone":"Europe/Berlin","effect":"working","rule_type":"yearly","month":3,"day":31,"clock":{"start_time":"10:00:00","duration_seconds":3600}}`
+
 func TestWorkCalendarIndependentRevisionsAndDirectRoutes(t *testing.T) {
 	calls := 0
 	c := fixtureClient(t, func(w http.ResponseWriter, r *http.Request) {
 		calls++
-		if r.Method == "GET" && r.URL.Query().Get("reference_date") != "2024-01-01" {
-			t.Error("read/write projection must use fixed reference date")
+		index := (calls - 1) % 4
+		method := []string{"POST", "GET", "PUT", "DELETE"}[index]
+		prefix := "/v1/teams/" + teamID + "/work-calendars"
+		rev, id, config := 7, serviceID, testCalendarConfig
+		owner := fmt.Sprintf(`"team_id":%q,"retired":false`, teamID)
+		if calls > 4 {
+			prefix += "/" + serviceID + "/entries"
+			rev, id, config = 13, teamID, testEntryConfig
+			owner = fmt.Sprintf(`"calendar_id":%q,"calendar_retired":false`, serviceID)
 		}
-		expected := "/v1/teams/" + teamID + "/work-calendars"
-		if calls > 1 {
-			expected += "/" + serviceID
+		if index != 0 {
+			prefix += "/" + id
 		}
-		if calls >= 5 {
-			expected += "/entries"
-		}
-		if calls >= 6 {
-			expected += "/" + teamID
-		}
-		if r.URL.Path != expected {
-			t.Errorf("route %s want %s", r.URL.Path, expected)
+		if index != 3 {
+			prefix += "/declaration"
 		}
 		tag := ""
-		if calls == 3 || calls == 4 {
-			tag = `"7"`
+		if index >= 2 {
+			tag = fmt.Sprintf(`"%d"`, rev)
 		}
-		if calls == 7 || calls == 8 {
-			tag = `"13"`
+		if r.Method != method || r.URL.RequestURI() != prefix || r.Header.Get("If-Match") != tag {
+			t.Errorf("got %s %s tag %q, want %s %s tag %q", r.Method, r.URL.RequestURI(), r.Header.Get("If-Match"), method, prefix, tag)
 		}
-		if r.Header.Get("If-Match") != tag {
-			t.Errorf("wrong own revision %q want %q", r.Header.Get("If-Match"), tag)
-		}
-		if calls == 4 || calls == 8 {
+		if method == "DELETE" {
 			w.WriteHeader(204)
 			return
 		}
-		if calls >= 5 {
-			json.NewEncoder(w).Encode(map[string]any{"id": teamID, "calendar_id": serviceID, "revision": 13, "name": "Holiday", "effect": "non_working", "rule_type": "date", "start_date": "2026-12-01"})
-			return
+		if method != "GET" {
+			var want, got map[string]any
+			if json.Unmarshal([]byte(config), &want) != nil || json.NewDecoder(r.Body).Decode(&got) != nil || !reflect.DeepEqual(got, want) {
+				t.Errorf("incomplete or wrapped declaration: %#v", got)
+			}
 		}
-		json.NewEncoder(w).Encode(map[string]any{"id": serviceID, "team_id": teamID, "revision": 7, "aggregate_revision": 99, "name": "Work", "base_schedule": map[string]any{"reference_date": "2024-01-01", "intervals": []any{}}, "working_weekend_schedule": map[string]any{"reference_date": "2024-01-01", "intervals": []any{}}, "production_country_code": "RU"})
+		w.Header().Set("ETag", fmt.Sprintf(`"%d"`, rev))
+		if method == "POST" {
+			w.WriteHeader(201)
+		}
+		fmt.Fprintf(w, `{"id":%q,%s,"revision":%d,"aggregate_revision":99,"configuration":%s}`, id, owner, rev, config)
 	})
-	in := client.WorkCalendarInput{Name: "Work"}
+	var in client.WorkCalendarInput
+	var entry client.WorkCalendarEntryInput
+	if json.Unmarshal([]byte(testCalendarConfig), &in) != nil || json.Unmarshal([]byte(testEntryConfig), &entry) != nil {
+		t.Fatal("bad fixture")
+	}
 	if _, err := c.CreateWorkCalendar(t.Context(), teamID, in); err != nil {
 		t.Fatal(err)
 	}
@@ -62,7 +75,6 @@ func TestWorkCalendarIndependentRevisionsAndDirectRoutes(t *testing.T) {
 	if err := c.ArchiveWorkCalendar(t.Context(), teamID, serviceID, 7); err != nil {
 		t.Fatal(err)
 	}
-	entry := client.WorkCalendarEntryInput{Name: "Holiday", Effect: "non_working", RuleType: "date", StartDate: "2026-12-01"}
 	if _, err := c.CreateWorkCalendarEntry(t.Context(), teamID, serviceID, entry); err != nil {
 		t.Fatal(err)
 	}
@@ -74,6 +86,9 @@ func TestWorkCalendarIndependentRevisionsAndDirectRoutes(t *testing.T) {
 	}
 	if err := c.DeleteWorkCalendarEntry(t.Context(), teamID, serviceID, teamID, 13); err != nil {
 		t.Fatal(err)
+	}
+	if calls != 8 {
+		t.Fatalf("unexpected follow-up calls: %d", calls)
 	}
 }
 
@@ -106,9 +121,29 @@ func TestWorkCalendarErrorsRetainStatusAndNeverRetry(t *testing.T) {
 
 func TestWorkCalendarRejectsWrongResponseIdentity(t *testing.T) {
 	c := fixtureClient(t, func(w http.ResponseWriter, r *http.Request) {
-		json.NewEncoder(w).Encode(map[string]any{"id": teamID, "calendar_id": teamID, "revision": 4, "name": "bad", "effect": "working", "rule_type": "date"})
+		w.Header().Set("ETag", `"4"`)
+		fmt.Fprintf(w, `{"id":%q,"calendar_id":%q,"revision":4,"aggregate_revision":12,"calendar_retired":false,"configuration":%s}`, teamID, teamID, testEntryConfig)
 	})
 	if _, err := c.GetWorkCalendarEntry(t.Context(), teamID, serviceID, teamID); err == nil {
 		t.Fatal("wrong scope accepted")
+	}
+}
+
+func TestWorkCalendarRejectsIncompleteDeclarationAndAggregateETag(t *testing.T) {
+	for _, tc := range []struct{ name, etag, config string }{
+		{"no ETag", "", testCalendarConfig},
+		{"aggregate as ETag", `"99"`, testCalendarConfig},
+		{"missing explicit zero", `"7"`, strings.Replace(testCalendarConfig, `"shorten_minutes":0,`, "", 1)},
+		{"null boolean", `"7"`, strings.Replace(testCalendarConfig, `"inherit_production_calendar":false`, `"inherit_production_calendar":null`, 1)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := fixtureClient(t, func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("ETag", tc.etag)
+				fmt.Fprintf(w, `{"id":%q,"team_id":%q,"revision":7,"aggregate_revision":99,"retired":false,"configuration":%s}`, serviceID, teamID, tc.config)
+			})
+			if _, err := c.GetWorkCalendar(t.Context(), teamID, serviceID); err == nil {
+				t.Fatal("accepted incomplete declaration or wrong ETag")
+			}
+		})
 	}
 }

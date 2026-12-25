@@ -19,6 +19,8 @@ type VoiceProviderConfiguration struct {
 	CallCampaignID         string `json:"call_campaign_id"`
 	VerificationCampaignID string `json:"verification_campaign_id"`
 	MaxTextRunes           int64  `json:"max_text_runes"`
+	RequestsPerSecond      int64  `json:"requests_per_second"`
+	QuotaGroup             string `json:"quota_group,omitempty"`
 }
 
 type VoiceProviderSecretChange struct {
@@ -86,7 +88,11 @@ func validateVoiceProvider(v VoiceProvider, raw []byte) error {
 	}
 	var fields map[string]json.RawMessage
 	_ = json.Unmarshal(raw, &fields)
-	if !outgoingWebhookCompleteObject(fields["configuration"], "call_campaign_id", "verification_campaign_id", "max_text_runes") || !outgoingWebhookCompleteObject(fields["runtime"], "state") {
+	if !outgoingWebhookCompleteObject(fields["configuration"], "call_campaign_id", "verification_campaign_id", "max_text_runes", "requests_per_second") || !outgoingWebhookCompleteObject(fields["runtime"], "state") {
+		return invalid()
+	}
+	var cfg map[string]json.RawMessage
+	if json.Unmarshal(fields["configuration"], &cfg) != nil || string(cfg["quota_group"]) == "null" || v.Configuration.RequestsPerSecond < 1 || v.Configuration.RequestsPerSecond > 100 || v.Configuration.QuotaGroup != "" && !validResponseID(v.Configuration.QuotaGroup) {
 		return invalid()
 	}
 	if _, err := NormalizeProviderBaseURL(v.Configuration.BaseURL); err != nil {

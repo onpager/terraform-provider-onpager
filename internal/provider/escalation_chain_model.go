@@ -22,6 +22,7 @@ type chainModel struct {
 type chainStepModel struct {
 	Kind           types.String `tfsdk:"kind"`
 	WaitSeconds    types.Int64  `tfsdk:"wait_seconds"`
+	TargetTeamID   types.String `tfsdk:"target_team_id"`
 	TargetUserID   types.String `tfsdk:"target_user_id"`
 	ScheduleID     types.String `tfsdk:"schedule_id"`
 	WebhookID      types.String `tfsdk:"webhook_id"`
@@ -30,7 +31,7 @@ type chainStepModel struct {
 }
 
 var chainStepType = types.ObjectType{AttrTypes: map[string]attr.Type{
-	"kind": types.StringType, "wait_seconds": types.Int64Type, "target_user_id": types.StringType,
+	"kind": types.StringType, "wait_seconds": types.Int64Type, "target_user_id": types.StringType, "target_team_id": types.StringType,
 	"schedule_id": types.StringType, "webhook_id": types.StringType, "importance": types.StringType, "channel_sources": types.ListType{ElemType: types.StringType},
 }}
 
@@ -52,7 +53,7 @@ func chainPayload(ctx context.Context, m chainModel) (client.ChainInput, diag.Di
 	d := m.Steps.ElementsAs(ctx, &rows, false)
 	out := client.ChainInput{Name: m.Name.ValueString(), Steps: make([]client.ChainStep, 0, len(rows)), WorkCalendarID: stringPointer(m.CalendarID), WorkCalendarReference: m.CalendarReference.ValueString(), OffHoursDelegateChainID: stringPointer(m.DelegateID)}
 	for _, row := range rows {
-		step := client.ChainStep{Kind: row.Kind.ValueString(), WaitSeconds: row.WaitSeconds.ValueInt64(), TargetUserID: stringPointer(row.TargetUserID), ScheduleID: stringPointer(row.ScheduleID), WebhookID: stringPointer(row.WebhookID), Importance: row.Importance.ValueString()}
+		step := client.ChainStep{Kind: row.Kind.ValueString(), WaitSeconds: row.WaitSeconds.ValueInt64(), TargetUserID: stringPointer(row.TargetUserID), TargetTeamID: stringPointer(row.TargetTeamID), ScheduleID: stringPointer(row.ScheduleID), WebhookID: stringPointer(row.WebhookID), Importance: row.Importance.ValueString()}
 		if !row.ChannelSources.IsNull() && !row.ChannelSources.IsUnknown() {
 			d.Append(row.ChannelSources.ElementsAs(ctx, &step.ChannelSources, false)...)
 		}
@@ -64,11 +65,11 @@ func chainModelFromAPI(ctx context.Context, v client.Chain) (chainModel, diag.Di
 	var d diag.Diagnostics
 	rows := make([]chainStepModel, 0, len(v.Steps))
 	for _, step := range v.Steps {
-		row := chainStepModel{Kind: types.StringValue(step.Kind), WaitSeconds: types.Int64Null(), TargetUserID: optionalString(step.TargetUserID), ScheduleID: optionalString(step.ScheduleID), WebhookID: optionalString(step.WebhookID), Importance: types.StringNull(), ChannelSources: types.ListNull(types.StringType)}
+		row := chainStepModel{Kind: types.StringValue(step.Kind), WaitSeconds: types.Int64Null(), TargetUserID: optionalString(step.TargetUserID), TargetTeamID: optionalString(step.TargetTeamID), ScheduleID: optionalString(step.ScheduleID), WebhookID: optionalString(step.WebhookID), Importance: types.StringNull(), ChannelSources: types.ListNull(types.StringType)}
 		if step.WaitSeconds != 0 {
 			row.WaitSeconds = types.Int64Value(step.WaitSeconds)
 		}
-		if step.Kind == "notify_user" || step.Kind == "notify_oncall" {
+		if chainUsesImportance(step.Kind) {
 			importance := step.Importance
 			if importance == "" {
 				importance = "default"

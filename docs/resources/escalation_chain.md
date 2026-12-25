@@ -17,7 +17,7 @@ resource "onpager_escalation_chain" "example" {
   team_id = var.team_id
   name    = "Primary escalation"
   steps = [
-    { kind = "notify_user", target_user_id = var.user_id },
+    { kind = "notify_user", target_user_id = var.user_id, importance = "disaster" },
     { kind = "wait", wait_seconds = 60 },
     { kind = "notify_channel", channel_sources = ["service", "team"] },
     { kind = "repeat" },
@@ -60,13 +60,14 @@ variable "user_id" {
 
 Required:
 
-- `kind` (String) Step kind: `wait`, `repeat`, `notify_user`, `notify_oncall`, `notify_channel`, or `notify_webhook`. `repeat` takes no additional settings.
+- `kind` (String) Step kind: `wait`, `repeat`, `notify_user`, `notify_oncall`, `notify_team`, `notify_channel`, or `notify_webhook`. `repeat` takes no additional settings.
 
 Optional:
 
 - `channel_sources` (List of String) Nonempty list of unique `team` and/or `service` catalog sources in priority order. Required only for `notify_channel`.
-- `importance` (String) Notification importance: `default` or `important`, only for `notify_user` and `notify_oncall`. Omission or `null` selects `default`, including after removing an explicit value. Must be omitted or `null` for other kinds.
+- `importance` (String) Notification importance: `default`, `important`, or `disaster` for `notify_user`, `notify_team`, and `notify_oncall`. Omission or `null` selects `default`, including after removing an explicit value. Must be omitted or `null` for other kinds.
 - `schedule_id` (String) Schedule UUID. Required only for `notify_oncall`. Must be a nonzero canonical lowercase UUID when set.
+- `target_team_id` (String) Team UUID required only for `notify_team`. Must be a nonzero canonical lowercase UUID when set.
 - `target_user_id` (String) User UUID. Required only for `notify_user`. Must be a nonzero canonical lowercase UUID when set.
 - `wait_seconds` (Number) Whole-second wait duration from 1 through 9223372036. Required only for `wait`; zero is invalid.
 - `webhook_id` (String) Webhook UUID. Required only for `notify_webhook`. Must be a nonzero canonical lowercase UUID when set.
@@ -98,6 +99,10 @@ are managed separately. A `notify_webhook` step uses the UUID of an enabled
 `escalation` webhook available to the owning team. A `notify_user` or
 `notify_oncall` step follows the recipient's personal notification policy,
 which can reference a [user webhook contact](user_webhook_contact.md).
+
+A `notify_team` step addresses `target_team_id`. User, team and on-call steps
+accept `default`, `important` and `disaster`. Omitting importance selects
+`default`, including when removing a previously configured value.
 
 Updates replace the complete definition using the observed strong SHA-256 ETag.
 A stale ETag reports a conflict and requires a new plan; the provider does not

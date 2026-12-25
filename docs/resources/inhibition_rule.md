@@ -19,6 +19,7 @@ resource "onpager_inhibition_rule" "example" {
   source_expression      = "labels['component'] == 'database'"
   target_expression      = "labels['component'] == 'application'"
   resolved_target_action = "release"
+  source_wait_seconds    = 30
   enabled                = false
 
   matchers = [{
@@ -42,6 +43,7 @@ resource "onpager_inhibition_rule" "example" {
 ### Optional
 
 - `enabled` (Boolean) Desired enabled state, default `true`. Omitted/null selects the default. Explicit `false` is stored atomically with content during creation and updates; disabled rules remain directly readable and retain history. Updating to false requires the native disable grant in addition to update; disabled creation uses create authority. The provider never temporarily enables a disabled rule.
+- `source_wait_seconds` (Number) Seconds to wait for a matching source before automatic escalation of a target. Use 0 through 3600. Omission, null, and zero disable the wait.
 
 ### Read-Only
 
@@ -80,6 +82,8 @@ terraform import onpager_inhibition_rule.example 22222222-2222-4222-8222-2222222
 ## Lifecycle and concurrency
 
 This resource owns one tenant inhibition rule and its complete matcher set.
+`source_wait_seconds` gives the matching source up to 3600 seconds to arrive.
+Its default of zero evaluates the target without waiting.
 Create atomically saves content and enabled state, including `enabled = false`.
 Update replaces the complete definition with PUT using the saved rule revision
 as a strong numeric `If-Match`, then reads the exact UUID. Observed

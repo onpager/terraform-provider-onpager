@@ -15,14 +15,14 @@ const rotationFixtureID = "44444444-4444-4444-8444-444444444444"
 const rotationStart = "2026-01-01T09:00:00Z"
 const rotationEnd = "2026-01-02T09:00:00Z"
 const rotationEffective = "2040-01-01T00:00:00Z"
-const primaryRuleJSON = `{"starts_at":"2026-01-01T09:00:00Z","ends_at":null,"user_ids":["11111111-1111-4111-8111-111111111111"],"recurrence":{"every":1,"unit":"days"},"weekdays":null,"max_shift_duration_seconds":null}`
-const overrideRuleJSON = `{"starts_at":"2026-01-01T09:00:00Z","ends_at":"2026-01-02T09:00:00Z","user_id":"11111111-1111-4111-8111-111111111111"}`
+const primaryRuleJSON = `{"starts_at":"2026-01-01T09:00:00Z","ends_at":null,"user_ids":["11111111-1111-4111-8111-111111111111"],"recurrence":{"every":1,"unit":"days"},"recurrence_zone":"UTC","weekdays":null,"max_shift_duration_seconds":null}`
+const overrideRuleJSON = `{"starts_at":"2026-01-01T09:00:00Z","ends_at":"2026-01-02T09:00:00Z","user_id":"11111111-1111-4111-8111-111111111111","target":{"kind":"schedule"}}`
 
 func primaryRotationRule() client.PrimaryRotationRule {
-	return client.PrimaryRotationRule{StartsAt: rotationStart, UserIDs: []string{"11111111-1111-4111-8111-111111111111"}, Recurrence: client.ScheduleRecurrence{Every: 1, Unit: "days"}}
+	return client.PrimaryRotationRule{RecurrenceZone: "UTC", StartsAt: rotationStart, UserIDs: []string{"11111111-1111-4111-8111-111111111111"}, Recurrence: client.ScheduleRecurrence{Every: 1, Unit: "days"}}
 }
 func overrideRotationRule() client.OverrideRotationRule {
-	return client.OverrideRotationRule{StartsAt: rotationStart, EndsAt: rotationEnd, UserID: "11111111-1111-4111-8111-111111111111"}
+	return client.OverrideRotationRule{Target: client.OverrideTarget{Kind: "schedule"}, StartsAt: rotationStart, EndsAt: rotationEnd, UserID: "11111111-1111-4111-8111-111111111111"}
 }
 func declarationJSON(kind, rule string) string {
 	effective := rotationEffective
@@ -79,14 +79,15 @@ func TestRotationDeclarationLifecycleRequests(t *testing.T) {
 					}
 					io.WriteString(w, declarationJSON(kind, rule))
 				case 4:
-					if r.Method != "DELETE" || r.URL.Path != base+"/"+rotationFixtureID || r.URL.RawQuery != "mode=all" || r.Header.Get("If-Match") != `"2"` {
+					if r.Method != "DELETE" || r.URL.Path != base+"/"+rotationFixtureID+"/declaration" || r.URL.RawQuery != "" || r.Header.Get("If-Match") != `"2"` {
 						t.Errorf("wrong delete: %s %s %q", r.Method, r.URL, r.Header.Get("If-Match"))
 					}
 					b, _ := io.ReadAll(r.Body)
 					if len(b) != 0 {
 						t.Errorf("delete body=%s", b)
 					}
-					io.WriteString(w, `{"rotation_id":"`+rotationFixtureID+`","revision":3,"aggregate_revision":100}`)
+					w.Header().Set("ETag", `"3"`)
+					io.WriteString(w, `{"id":"`+rotationFixtureID+`","revision":3,"aggregate_revision":100,"declaration_retired":true,"stopped_from":"2040-01-02T00:00:00Z"}`)
 				default:
 					t.Error("unexpected extra request")
 				}
@@ -141,6 +142,18 @@ func TestRotationDeclarationRejectsIncompleteOrInvalidResponses(t *testing.T) {
 		{"missing boundary", "primary", strings.Replace(primary, `"effective_from":"`+rotationEffective+`",`, "", 1)},
 		{"fractional boundary", "primary", strings.Replace(primary, rotationEffective, "2040-01-01T00:00:00.1Z", 1)},
 		{"missing nullable end", "primary", strings.Replace(primary, `"ends_at":null,`, "", 1)},
+		{"missing recurrence zone", "primary", strings.Replace(primary, `"recurrence_zone":"UTC",`, "", 1)},
+		{"unknown zone", "primary", strings.Replace(primary, `"recurrence_zone":"UTC"`, `"recurrence_zone":"Invalid/Zone"`, 1)},
+		{"unknown field", "primary", strings.Replace(primary, `"weekdays":null`, `"weekdays":null,"x":null`, 1)},
+		{"malformed handoff", "primary", strings.Replace(primary, `"weekdays":null`, `"weekdays":null,"additional_handoff_times":["25:00:00"]`, 1)},
+		{"duplicate handoff", "primary", strings.Replace(primary, `"weekdays":null`, `"weekdays":null,"additional_handoff_times":["12:00:00","12:00:00"]`, 1)},
+		{"empty handoff", "primary", strings.Replace(primary, `"weekdays":null`, `"weekdays":null,"additional_handoff_times":[]`, 1)},
+		{"null handoff", "primary", strings.Replace(primary, `"weekdays":null`, `"weekdays":null,"additional_handoff_times":null`, 1)},
+		{"override missing target", "override", strings.Replace(override, `,"target":{"kind":"schedule"}`, "", 1)},
+		{"override incomplete rotation", "override", strings.Replace(override, `"kind":"schedule"`, `"kind":"rotation"`, 1)},
+		{"override incomplete occurrence", "override", strings.Replace(override, `"kind":"schedule"`, `"kind":"occurrence"`, 1)},
+		{"override unknown target", "override", strings.Replace(override, `"kind":"schedule"`, `"kind":"other"`, 1)},
+		{"override unexpected selector", "override", strings.Replace(override, `"kind":"schedule"`, `"kind":"schedule","rotation_id":null`, 1)},
 		{"missing weekdays", "primary", strings.Replace(primary, `"weekdays":null,`, "", 1)},
 		{"missing duration", "primary", strings.Replace(primary, `,"max_shift_duration_seconds":null`, "", 1)},
 		{"missing recurrence", "primary", strings.Replace(primary, `"recurrence":{"every":1,"unit":"days"},`, "", 1)},
@@ -368,7 +381,7 @@ func TestRotationReadsAndUpdatesSurfaceErrorsWithoutFallbackOrRetry(t *testing.T
 
 func TestPrimaryRotationRetainsBoundedDeclarationAndExplicitOptions(t *testing.T) {
 	c := fixtureClient(t, func(w http.ResponseWriter, r *http.Request) {
-		io.WriteString(w, declarationJSON("primary", `{"starts_at":"2026-01-01T09:00:00+03:00","ends_at":"2040-02-01T09:00:00Z","user_ids":["11111111-1111-4111-8111-111111111111"],"recurrence":{"every":2,"unit":"weeks"},"weekdays":["MO","WE"],"max_shift_duration_seconds":3600}`))
+		io.WriteString(w, declarationJSON("primary", `{"starts_at":"2026-01-01T09:00:00+03:00","ends_at":"2040-02-01T09:00:00Z","user_ids":["11111111-1111-4111-8111-111111111111"],"recurrence":{"every":2,"unit":"weeks"},"recurrence_zone":"Europe/Moscow","weekdays":["MO","WE"],"max_shift_duration_seconds":3600}`))
 	})
 	got, err := c.GetPrimaryRotation(t.Context(), scheduleFixtureID, rotationFixtureID)
 	if err != nil {
@@ -377,5 +390,57 @@ func TestPrimaryRotationRetainsBoundedDeclarationAndExplicitOptions(t *testing.T
 	rule := got.Configuration
 	if rule.StartsAt != "2026-01-01T09:00:00+03:00" || rule.EndsAt == nil || *rule.EndsAt != "2040-02-01T09:00:00Z" || rule.Recurrence.Every != 2 || rule.Recurrence.Unit != "weeks" || !reflect.DeepEqual(rule.Weekdays, []string{"MO", "WE"}) || rule.MaxShiftDurationSeconds == nil || *rule.MaxShiftDurationSeconds != 3600 {
 		t.Fatalf("declaration changed: %+v", rule)
+	}
+}
+
+func TestRotationRetirementConfirmsLostResponseByExactChild(t *testing.T) {
+	for _, kind := range []string{"primary", "override"} {
+		detail := `{"id":"` + rotationFixtureID + `","schedule_id":"` + scheduleFixtureID + `","kind":"` + kind + `","revision":3,"aggregate_revision":101,"declaration_retired":true,"stopped_from":"2040-01-02T00:00:00Z"}`
+		for _, tc := range []struct {
+			name, body string
+			status     int
+			ok         bool
+		}{
+			{"retired", detail, 200, true},
+			{"expired", strings.Replace(detail, `"declaration_retired":true`, `"declaration_retired":false`, 1), 200, false},
+			{"no boundary", strings.Replace(detail, `"2040-01-02T00:00:00Z"`, "null", 1), 200, false},
+			{"foreign", strings.Replace(detail, rotationFixtureID, teamID, 1), 200, false},
+			{"wrong schedule", strings.Replace(detail, scheduleFixtureID, teamID, 1), 200, false},
+			{"wrong kind", strings.Replace(detail, kind, "other", 1), 200, false},
+			{"stale", strings.Replace(detail, `"revision":3`, `"revision":1`, 1), 200, false},
+			{"denied", `{"error":{"code":"forbidden"}}`, 403, false},
+			{"unknown", `{"error":{"code":"not_found"}}`, 404, false},
+		} {
+			t.Run(kind+"/"+tc.name, func(t *testing.T) {
+				path := "/v1/schedules/" + scheduleFixtureID + "/" + kind + "-rotations/" + rotationFixtureID
+				calls := 0
+				c := fixtureClient(t, func(w http.ResponseWriter, r *http.Request) {
+					calls++
+					if calls == 1 {
+						if r.Method != "DELETE" || r.URL.RequestURI() != path+"/declaration" || r.Header.Get("If-Match") != `"2"` {
+							t.Error("wrong retirement request")
+						}
+						w.Header().Set("Content-Length", "1000")
+						io.WriteString(w, `{"id":`)
+						return
+					}
+					if r.Method != "GET" || r.URL.RequestURI() != path || r.Header.Get("If-Match") != "" {
+						t.Error("must only confirm by direct child identity")
+					}
+					w.Header().Set("ETag", `"3"`)
+					w.WriteHeader(tc.status)
+					io.WriteString(w, tc.body)
+				})
+				var err error
+				if kind == "primary" {
+					err = c.DeletePrimaryRotation(t.Context(), scheduleFixtureID, rotationFixtureID, 2)
+				} else {
+					err = c.DeleteOverrideRotation(t.Context(), scheduleFixtureID, rotationFixtureID, 2)
+				}
+				if (err == nil) != tc.ok || calls != 2 {
+					t.Fatalf("calls=%d err=%v", calls, err)
+				}
+			})
+		}
 	}
 }

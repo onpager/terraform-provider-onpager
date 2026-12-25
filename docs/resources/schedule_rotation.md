@@ -16,13 +16,15 @@ Manage one primary rotation declaration for a schedule, independently of parent 
 # Local timestamps use the provider request timezone. For example,
 # timezone = "Europe/Moscow" resolves 09:00 to 06:00Z in the backend.
 resource "onpager_schedule_rotation" "example" {
-  schedule_id    = var.schedule_id
-  effective_from = "2027-01-04T10:00:00"
-  starts_at      = "2027-01-04T09:00:00"
-  user_ids       = var.user_ids
+  schedule_id              = var.schedule_id
+  effective_from           = "2037-01-05T10:00:00"
+  starts_at                = "2037-01-05T09:00:00"
+  recurrence_zone          = "Europe/Moscow"
+  additional_handoff_times = ["21:00:00"]
+  user_ids                 = var.user_ids
   recurrence = {
     every = 1
-    unit  = "weeks"
+    unit  = "days"
   }
 }
 
@@ -50,9 +52,11 @@ variable "user_ids" {
 
 ### Optional
 
+- `additional_handoff_times` (Set of String) One through 23 distinct additional daily starts in `HH:mm:ss` in the request zone at the anchor. Requires `every = 1` and `unit = "days"`. Exclude the clock already defined by `starts_at`. Omit or set to `null` for no additional starts. An empty set is invalid.
 - `ends_at` (String) Exclusive whole-second end in local `YYYY-MM-DDTHH:mm:ss` or explicit-offset RFC3339 form; zero-only fractional digits are accepted. Source and UTC years must be 0001 through 9999. Must follow `starts_at`. Primary rotations may omit this or use `null` for no end; overrides require a finite end. An empty string is invalid. Equivalent timestamp spellings retain the configured value across request-timezone response changes. Local input is sent unchanged and resolved by the backend in the provider request timezone; DST ambiguity or gaps return API diagnostics. Explicit offsets always identify absolute instants. Changing an explicit provider timezone plans an update for local input.
 - `max_shift_duration_seconds` (Number) Optional positive whole-second shift-duration limit. Omission or `null` leaves shifts unrestricted by this limit; zero and negative values are invalid.
-- `weekdays` (Set of String) Optional nonempty set of UTC weekdays: `MO`, `TU`, `WE`, `TH`, `FR`, `SA`, `SU`. Omission or `null` means unrestricted weekdays; an explicit empty set is invalid.
+- `recurrence_zone` (String) IANA time zone for the recurring shift clock. Omission or `null` uses the request zone on creation and keeps the saved zone on update. Changing the zone preserves the first instant and can change later shifts.
+- `weekdays` (Set of String) Optional nonempty set of local start weekdays in the request zone at the anchor. Values are `MO`, `TU`, `WE`, `TH`, `FR`, `SA`, `SU`. Omission or `null` leaves the recurrence unfiltered. An explicit empty set is invalid.
 
 ### Read-Only
 
@@ -95,12 +99,14 @@ This resource owns one primary rotation's participant queue and recurrence.
 Participants must be active members of the owning team. Reference membership
 resources in `user_ids` so Terraform creates memberships before the rotation and
 retires the rotation before revoking them. List order defines rotation order.
-Weekdays and recurrence use UTC.
+For daily shifts, additional handoff times share the same queue. Each accepted
+start advances the queue by one place.
 
 `starts_at` anchors recurrence. The separate, required `effective_from` boundary
 starts planned coverage on create and replaces coverage from that instant on
 update, preserving earlier coverage and stopped gaps. Use a fixed timestamp or
-input variable. Advancing this boundary changes the schedule; a moving
+input variable. Use a future boundary to change an active rotation. An older
+recurrence anchor can stay in place. A moving
 `timestamp()` expression republishes on each apply. Null `ends_at` leaves
 coverage open-ended. Null `weekdays` or `max_shift_duration_seconds` removes
 that constraint.
@@ -109,27 +115,38 @@ Refresh and import read the declaration with the greatest surviving effective
 boundary, then publication number, independently of request time. Updates
 publish the complete declaration using this rotation's own revision. Parent
 settings and sibling revisions are independent. A stale revision requires a new
-plan; the provider does not retry with a newer revision.
+plan. The provider does not retry with a newer revision.
 
 A committed write followed by a failed read retains its known identity and
 revision. Before binding local timestamp inputs, the follow-up read must return
 the exact committed child revision. A concurrent edit reports a conflict and
 retains the committed receipt.
 
-Destroy retires the rotation's complete planned coverage using `mode=all`,
-retaining immutable rule versions and historical notification facts. Cleanup is
-supported under inactive teams or schedules. Errors retain state. Confirmed
-absence of surviving coverage removes the resource from state. Other rotations
-and parent settings are managed separately.
+Destroy retires the declaration and removes future shifts, including scheduled
+versions. A shift that has started keeps its original end or an earlier stop,
+including parts after a break and time covered by overrides. The retired
+declaration immediately leaves state and cannot be imported. History remains
+available. Starting another rotation before the retained shift ends can create
+overlapping coverage.
+
+Cleanup works under inactive owners. If the retirement receipt is lost, the
+provider checks the exact rotation's retirement marker. A planning conflict,
+stale revision or unconfirmed outcome retains state.
 
 ## Timestamps and timezone
 
-Timestamps use whole seconds; zero-only fractional digits are accepted. Use
+Timestamps use whole seconds. Zero-only fractional digits are accepted. Use
 local `YYYY-MM-DDTHH:mm:ss` strings or RFC3339 with `Z` or an explicit offset.
 Input is sent unchanged. The API resolves local values in the provider request
 `timezone`, stores UTC, returns offset timestamps and rejects ambiguous or
-nonexistent local times. Timezone conversion does not change UTC recurrence or
-weekday rules.
+nonexistent local times.
+
+The saved `recurrence_zone` controls the recurring clock, including daylight
+saving changes. By default OnPager captures the request zone on creation and
+keeps it on update. Changing the repeat zone preserves the first instant and
+may shift later handoffs. OnPager projects weekdays and additional handoff
+times into the request zone at the anchor. Use the same provider timezone for
+reads and writes to keep these values stable.
 
 State retains configured strings while private bindings to authoritative server
 instants remain equivalent, including responses in a different request zone.
@@ -138,8 +155,8 @@ Configured strings and private bindings persist in Terraform state.
 
 Changing an explicit provider `timezone` plans an update through computed
 `request_timezone` when any configured boundary is local. Apply sends the same
-strings in the new zone; refresh preserves stored instants. Explicit-offset-only
-declarations do not require a write for a request-zone change. Omitted provider
+strings in the new zone. Refresh preserves stored instants. Explicit offsets
+alone do not trigger a write for a request-zone change. Omitted provider
 timezone follows the API actor's default without explicit zone tracking.
 
 ## Permissions

@@ -26,11 +26,11 @@ func voiceClient(t *testing.T, handler http.HandlerFunc) *client.Client {
 }
 
 func voiceResponse(w http.ResponseWriter) {
-	fmt.Fprintf(w, `{"id":%q,"kind":"zvonok","display_name":"Passive voice","enabled":false,"visibility":"global","configuration":{"call_campaign_id":"calls","verification_campaign_id":"verify","max_text_runes":500},"team_ids":[],"secret_keys":["public_key"],"runtime":{"state":"disabled"}}`, voiceID)
+	fmt.Fprintf(w, `{"id":%q,"kind":"zvonok","display_name":"Passive voice","enabled":false,"visibility":"global","configuration":{"call_campaign_id":"calls","verification_campaign_id":"verify","max_text_runes":500,"requests_per_second":5},"team_ids":[],"secret_keys":["public_key"],"runtime":{"state":"disabled"}}`, voiceID)
 }
 
 func voiceInput() client.VoiceProviderInput {
-	return client.VoiceProviderInput{DisplayName: "Passive voice", Enabled: false, Visibility: "global", Configuration: client.VoiceProviderConfiguration{CallCampaignID: "calls", VerificationCampaignID: "verify", MaxTextRunes: 500}, Secrets: map[string]client.VoiceProviderSecretChange{"public_key": {Action: "replace", Value: "private-voice-marker"}}}
+	return client.VoiceProviderInput{DisplayName: "Passive voice", Enabled: false, Visibility: "global", Configuration: client.VoiceProviderConfiguration{CallCampaignID: "calls", VerificationCampaignID: "verify", MaxTextRunes: 500, RequestsPerSecond: 5}, Secrets: map[string]client.VoiceProviderSecretChange{"public_key": {Action: "replace", Value: "private-voice-marker"}}}
 }
 
 func TestVoiceProviderClientUnversionedDirectLifecycle(t *testing.T) {
@@ -86,7 +86,7 @@ func TestVoiceProviderClientUnversionedDirectLifecycle(t *testing.T) {
 }
 
 func TestVoiceProviderClientRejectsMalformedViewsAndPreservesKnownCommittedIdentity(t *testing.T) {
-	for _, mode := range []string{"missing", "null", "configuration", "runtime", "invalid_base_url", "foreign_id", "kind", "teams", "secrets", "empty_secrets", "timestamp", "json", "enabled_type", "configuration_type"} {
+	for _, mode := range []string{"missing", "null", "missing_rate", "zero_rate", "large_rate", "invalid_group", "null_group", "configuration", "runtime", "invalid_base_url", "foreign_id", "kind", "teams", "secrets", "empty_secrets", "timestamp", "json", "enabled_type", "configuration_type"} {
 		t.Run(mode, func(t *testing.T) {
 			c := voiceClient(t, func(w http.ResponseWriter, r *http.Request) {
 				if r.Method == "POST" {
@@ -101,6 +101,16 @@ func TestVoiceProviderClientRejectsMalformedViewsAndPreservesKnownCommittedIdent
 					delete(body, "enabled")
 				case "null":
 					body["secret_keys"] = nil
+				case "missing_rate":
+					delete(body["configuration"].(map[string]any), "requests_per_second")
+				case "zero_rate":
+					body["configuration"].(map[string]any)["requests_per_second"] = 0
+				case "large_rate":
+					body["configuration"].(map[string]any)["requests_per_second"] = 101
+				case "invalid_group":
+					body["configuration"].(map[string]any)["quota_group"] = "00000000-0000-0000-0000-000000000000"
+				case "null_group":
+					body["configuration"].(map[string]any)["quota_group"] = nil
 				case "configuration":
 					delete(body["configuration"].(map[string]any), "max_text_runes")
 				case "invalid_base_url":

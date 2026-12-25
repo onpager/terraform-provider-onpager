@@ -18,7 +18,8 @@ outside Terraform remain untouched by parent settings updates.
 | Escalation chains and work calendars | Archive, retaining history; current dependencies can block archival |
 | Escalation rules and alert filters | Disable the retained current definition |
 | Schedule settings | Disable and retain history |
-| Primary rotations and overrides | Retire the addressed plan with `mode=all`; retain immutable versions and historical references |
+| Primary rotations and overrides | Retire the exact declaration. The current primary shift finishes normally. An active override ends at the next whole second. History is preserved. |
+| Production calendar years | Remove the manual layer only. Underlying source dates remain. |
 | Channel catalog bindings and calendar entries | Delete only the managed binding/entry |
 | Delivery targets | Disable the target. Its canonical address stays reserved and its UUID can be imported for reactivation. |
 | User bot, phone and webhook contacts | Delete the owned method, including a completed template draft. Dependent policy steps retain their positions with a null method reference. A replacement gets a new method UUID. |
@@ -137,10 +138,10 @@ the current configuration and can overwrite a concurrent edit. A successful
 update is saved before a follow-up read; a failed read retains the committed
 desired values for recovery.
 
-Calendar weekly settings and recurring exception clocks use native dated views:
-explicit fixed source references and dated interval sets. Source weekdays remain
-UTC. Local datetimes use the provider request timezone; explicit RFC3339 offsets
-remain absolute. Date-only fields retain their domain meaning.
+Weekly calendar intervals and recurring exceptions use local clocks in
+`calendar_zone`. Changing the provider request timezone leaves them unchanged.
+Each exception declares its parent calendar zone. Production calendar years
+own a separate manual layer with date-only keys.
 Primary rotations require an explicit `effective_from` boundary, separate from
 the recurrence anchor. Updates preserve earlier planned coverage; override
 updates replace their entire one-off plan. Both use stable declaration reads

@@ -32,6 +32,10 @@ func splitImportID(id string) (string, string, bool) {
 	}
 	return p[0], p[1], true
 }
+func chainUsesImportance(kind string) bool {
+	return kind == "notify_user" || kind == "notify_oncall" || kind == "notify_team"
+}
+
 func (*escalationChainResource) ValidateConfig(ctx context.Context, req resource.ValidateConfigRequest, resp *resource.ValidateConfigResponse) {
 	var m chainModel
 	resp.Diagnostics.Append(req.Config.Get(ctx, &m)...)
@@ -64,6 +68,8 @@ func (*escalationChainResource) ValidateConfig(ctx context.Context, req resource
 		switch kind {
 		case "wait":
 			required = "wait_seconds"
+		case "notify_team":
+			required = "target_team_id"
 		case "notify_user":
 			required = "target_user_id"
 		case "notify_oncall":
@@ -77,12 +83,12 @@ func (*escalationChainResource) ValidateConfig(ctx context.Context, req resource
 			resp.Diagnostics.AddAttributeError(base.AtName("kind"), "Invalid step kind", "Use a supported escalation step kind.")
 			continue
 		}
-		fields := map[string]struct{ null, unknown bool }{"wait_seconds": {s.WaitSeconds.IsNull(), s.WaitSeconds.IsUnknown()}, "target_user_id": {s.TargetUserID.IsNull(), s.TargetUserID.IsUnknown()}, "schedule_id": {s.ScheduleID.IsNull(), s.ScheduleID.IsUnknown()}, "webhook_id": {s.WebhookID.IsNull(), s.WebhookID.IsUnknown()}, "channel_sources": {s.ChannelSources.IsNull(), s.ChannelSources.IsUnknown()}, "importance": {s.Importance.IsNull(), s.Importance.IsUnknown()}}
+		fields := map[string]struct{ null, unknown bool }{"wait_seconds": {s.WaitSeconds.IsNull(), s.WaitSeconds.IsUnknown()}, "target_team_id": {s.TargetTeamID.IsNull(), s.TargetTeamID.IsUnknown()}, "target_user_id": {s.TargetUserID.IsNull(), s.TargetUserID.IsUnknown()}, "schedule_id": {s.ScheduleID.IsNull(), s.ScheduleID.IsUnknown()}, "webhook_id": {s.WebhookID.IsNull(), s.WebhookID.IsUnknown()}, "channel_sources": {s.ChannelSources.IsNull(), s.ChannelSources.IsUnknown()}, "importance": {s.Importance.IsNull(), s.Importance.IsUnknown()}}
 		for name, value := range fields {
 			if value.unknown {
 				continue
 			}
-			allowed := name == required || (name == "importance" && (kind == "notify_user" || kind == "notify_oncall"))
+			allowed := name == required || (name == "importance" && chainUsesImportance(kind))
 			if name == required && value.null {
 				resp.Diagnostics.AddAttributeError(base.AtName(name), "Missing step setting", "This setting is required for "+kind+".")
 			}

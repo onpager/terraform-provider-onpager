@@ -29,6 +29,7 @@ type notificationDefaultContactModel struct {
 type notificationDefaultPoliciesModel struct {
 	Default   notificationDefaultPolicyModel `tfsdk:"default"`
 	Important notificationDefaultPolicyModel `tfsdk:"important"`
+	Disaster  notificationDefaultPolicyModel `tfsdk:"disaster"`
 }
 
 type notificationDefaultPolicyModel struct {
@@ -83,6 +84,9 @@ func (m userNotificationDefaultsModel) input() (client.UserNotificationDefaultsI
 	if out.Policies.Important, err = m.Policies.Important.input(); err != nil {
 		return out, fmt.Errorf("policies.important: %w", err)
 	}
+	if out.Policies.Disaster, err = m.Policies.Disaster.input(); err != nil {
+		return out, fmt.Errorf("policies.disaster: %w", err)
+	}
 	return out, client.ValidateUserNotificationDefaults(out)
 }
 
@@ -116,7 +120,11 @@ func notificationDefaultsState(v client.UserNotificationDefaultsInput, revision 
 	m := userNotificationDefaultsModel{
 		ID: types.StringValue("tenant"), Revision: revision, Enabled: v.Enabled,
 		Contacts: make([]*notificationDefaultContactModel, len(v.Contacts)),
-		Policies: notificationDefaultPoliciesModel{Default: notificationDefaultPolicyState(v.Policies.Default), Important: notificationDefaultPolicyState(v.Policies.Important)},
+		Policies: notificationDefaultPoliciesModel{
+			Default:   notificationDefaultPolicyState(v.Policies.Default),
+			Important: notificationDefaultPolicyState(v.Policies.Important),
+			Disaster:  notificationDefaultPolicyState(v.Policies.Disaster),
+		},
 	}
 	for i, c := range v.Contacts {
 		m.Contacts[i] = &notificationDefaultContactModel{ID: c.ID, ChannelID: c.ChannelID, DisplayName: c.DisplayName, RequireVerification: &c.RequireVerification, LookupAttribute: &c.LookupAttribute}

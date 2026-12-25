@@ -30,7 +30,7 @@ func notificationDefaultsResource(t *testing.T) resource.Resource {
 
 func notificationDefaultsTestState(t *testing.T, schema schema.Schema, enabled bool) tfsdk.State {
 	t.Helper()
-	data := fmt.Sprintf(`{"id":"tenant","revision":3,"enabled":%t,"contacts":[],"policies":{"default":{"configured":false,"steps":[]},"important":{"configured":false,"steps":[]}}}`, enabled)
+	data := fmt.Sprintf(`{"id":"tenant","revision":3,"enabled":%t,"contacts":[],"policies":{"default":{"configured":false,"steps":[]},"important":{"configured":false,"steps":[]},"disaster":{"configured":false,"steps":[]}}}`, enabled)
 	raw, err := tftypes.ValueFromJSON([]byte(data), schema.Type().TerraformType(t.Context()))
 	if err != nil {
 		t.Fatal(err)
@@ -40,12 +40,13 @@ func notificationDefaultsTestState(t *testing.T, schema schema.Schema, enabled b
 
 func TestUserNotificationDefaultsCreateRequiresImport(t *testing.T) {
 	for _, test := range []struct {
-		name, contacts      string
-		enabled, configured bool
+		name, contacts                string
+		enabled, configured, disaster bool
 	}{
-		{"enabled", "[]", true, false},
-		{"disabled with contacts", `[{"id":"` + fTeam + `","channel_id":"` + fService + `","display_name":"Contact","require_verification":true}]`, false, false},
-		{"configured empty policy", "[]", false, true},
+		{"enabled", "[]", true, false, false},
+		{"disabled with contacts", `[{"id":"` + fTeam + `","channel_id":"` + fService + `","display_name":"Contact","require_verification":true}]`, false, false, false},
+		{"configured empty policy", "[]", false, true, false},
+		{"disaster only", "[]", false, false, true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			r := notificationDefaultsResource(t)
@@ -55,7 +56,7 @@ func TestUserNotificationDefaultsCreateRequiresImport(t *testing.T) {
 					t.Error("unexpected request", q.Method, q.URL.RequestURI())
 				}
 				reads++
-				fmt.Fprintf(w, `{"revision":7,"enabled":%t,"contacts":%s,"policies":{"default":{"configured":%t,"steps":[]},"important":{"configured":false,"steps":[]}}}`, test.enabled, test.contacts, test.configured)
+				fmt.Fprintf(w, `{"revision":7,"enabled":%t,"contacts":%s,"policies":{"default":{"configured":%t,"steps":[]},"important":{"configured":false,"steps":[]},"disaster":{"configured":%t,"steps":[]}}}`, test.enabled, test.contacts, test.configured, test.disaster)
 			})
 			p := notificationDefaultsTestState(t, s, true)
 			resp := resource.CreateResponse{State: tfsdk.State{Schema: s}}
@@ -110,7 +111,7 @@ func TestUserNotificationDefaultsMalformedCommittedReceiptRetainsSubmittedTempla
 			s := configuredResource(t, r, func(w http.ResponseWriter, q *http.Request) {
 				switch q.Method {
 				case "GET":
-					fmt.Fprint(w, `{"enabled":false,"revision":9,"contacts":[],"policies":{"default":{"configured":false,"steps":[]},"important":{"configured":false,"steps":[]}}}`)
+					fmt.Fprint(w, `{"enabled":false,"revision":9,"contacts":[],"policies":{"default":{"configured":false,"steps":[]},"important":{"configured":false,"steps":[]},"disaster":{"configured":false,"steps":[]}}}`)
 				case "PUT":
 					fmt.Fprint(w, `{}`)
 				default:
@@ -158,7 +159,7 @@ func TestUserNotificationDefaultsNullElementsAndUnknownInputs(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			r := notificationDefaultsResource(t)
 			s := configuredResource(t, r, func(w http.ResponseWriter, req *http.Request) { t.Error("incomplete input reached Control") })
-			raw, err := tftypes.ValueFromJSON([]byte(fmt.Sprintf(`{"enabled":false,"contacts":%s,"policies":{"default":{"configured":true,"steps":%s},"important":{"configured":false,"steps":[]}}}`, tc.contacts, tc.steps)), s.Type().TerraformType(t.Context()))
+			raw, err := tftypes.ValueFromJSON([]byte(fmt.Sprintf(`{"enabled":false,"contacts":%s,"policies":{"default":{"configured":true,"steps":%s},"important":{"configured":false,"steps":[]},"disaster":{"configured":false,"steps":[]}}}`, tc.contacts, tc.steps)), s.Type().TerraformType(t.Context()))
 			if err != nil {
 				t.Fatal(err)
 			}

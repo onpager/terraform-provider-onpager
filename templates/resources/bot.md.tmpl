@@ -36,6 +36,12 @@ Pachca expect the full REST API prefix. Slack and Discord mocks must return
 WebSocket URLs reachable from the Bot service. Incoming webhook callbacks use
 the deployment's callback origin.
 
+For Mattermost slash commands, set the optional `slash_secret` to the token
+issued for the command. Use a value distinct from `token` and `action_secret`,
+without spaces or tabs. Control returns `slash_url` when the public callback
+origin is configured. Register that URL in Mattermost separately. Removing the
+key from HCL keeps the saved token. Set `action = "delete"` to remove it.
+
 All messengers accept optional `proxy_url` as an encrypted secret. Configuration
 fields and secret keys for another messenger are rejected. Telegram and Pachca
 require an HTTPS `enrollment_url` on create and update, including disabled bots.

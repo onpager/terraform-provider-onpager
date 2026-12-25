@@ -12,7 +12,7 @@ import (
 	"github.com/onpager/terraform-provider-onpager/internal/client"
 )
 
-var voiceConfigurationTypes = map[string]attr.Type{"base_url": types.StringType, "call_campaign_id": types.StringType, "verification_campaign_id": types.StringType, "max_text_runes": types.Int64Type}
+var voiceConfigurationTypes = map[string]attr.Type{"base_url": types.StringType, "call_campaign_id": types.StringType, "verification_campaign_id": types.StringType, "max_text_runes": types.Int64Type, "requests_per_second": types.Int64Type, "quota_group": types.StringType}
 var voiceSecretTypes = map[string]attr.Type{"action": types.StringType, "value": types.StringType}
 var voiceSecretType = types.ObjectType{AttrTypes: voiceSecretTypes}
 
@@ -79,6 +79,12 @@ func voiceDefaults(m voiceProviderModel) voiceProviderModel {
 		if a["max_text_runes"].IsNull() {
 			a["max_text_runes"] = types.Int64Value(500)
 		}
+		if a["requests_per_second"].IsNull() {
+			a["requests_per_second"] = types.Int64Value(5)
+		}
+		if a["quota_group"].IsNull() {
+			a["quota_group"] = types.StringValue("")
+		}
 		m.Configuration = types.ObjectValueMust(voiceConfigurationTypes, a)
 	}
 	return m
@@ -126,12 +132,20 @@ func voiceInput(m voiceProviderModel, apply bool) (client.VoiceProviderInput, di
 		if !limit.IsUnknown() && (limit.IsNull() || limit.ValueInt64() < 1 || limit.ValueInt64() > 500) {
 			invalid()
 		}
+		rate := a["requests_per_second"].(types.Int64)
+		group := a["quota_group"].(types.String)
+		if !rate.IsUnknown() && (rate.ValueInt64() < 1 || rate.ValueInt64() > 100) {
+			d.AddError("Invalid voice-provider rate limit", "configuration.requests_per_second must be between 1 and 100.")
+		}
+		if !group.IsUnknown() && group.ValueString() != "" && !validID(group.ValueString()) {
+			d.AddError("Invalid voice-provider quota group", "configuration.quota_group must be empty or a canonical nonzero lowercase UUID.")
+		}
 		base, _ := a["base_url"].(types.String)
 		baseURL, err := client.NormalizeProviderBaseURL(base.ValueString())
 		if err != nil {
 			d.AddError("Invalid voice-provider API URL", err.Error())
 		}
-		in.Configuration = client.VoiceProviderConfiguration{BaseURL: baseURL, CallCampaignID: call.ValueString(), VerificationCampaignID: verify.ValueString(), MaxTextRunes: limit.ValueInt64()}
+		in.Configuration = client.VoiceProviderConfiguration{BaseURL: baseURL, CallCampaignID: call.ValueString(), VerificationCampaignID: verify.ValueString(), MaxTextRunes: limit.ValueInt64(), RequestsPerSecond: rate.ValueInt64(), QuotaGroup: group.ValueString()}
 	}
 	if !m.TeamIDs.IsUnknown() {
 		if len(m.TeamIDs.Elements()) > 1000 {
@@ -194,7 +208,7 @@ func voiceState(v client.VoiceProvider, m voiceProviderModel) voiceProviderModel
 	m.DisplayName = types.StringValue(v.DisplayName)
 	m.Enabled = types.BoolValue(v.Enabled)
 	m.Visibility = types.StringValue(v.Visibility)
-	m.Configuration = types.ObjectValueMust(voiceConfigurationTypes, map[string]attr.Value{"base_url": providerBaseURLState(m.Configuration, v.Configuration.BaseURL), "call_campaign_id": types.StringValue(v.Configuration.CallCampaignID), "verification_campaign_id": types.StringValue(v.Configuration.VerificationCampaignID), "max_text_runes": types.Int64Value(v.Configuration.MaxTextRunes)})
+	m.Configuration = types.ObjectValueMust(voiceConfigurationTypes, map[string]attr.Value{"base_url": providerBaseURLState(m.Configuration, v.Configuration.BaseURL), "call_campaign_id": types.StringValue(v.Configuration.CallCampaignID), "verification_campaign_id": types.StringValue(v.Configuration.VerificationCampaignID), "max_text_runes": types.Int64Value(v.Configuration.MaxTextRunes), "requests_per_second": types.Int64Value(v.Configuration.RequestsPerSecond), "quota_group": types.StringValue(v.Configuration.QuotaGroup)})
 	if len(v.TeamIDs) > 0 || !m.TeamIDs.IsNull() && !m.TeamIDs.IsUnknown() {
 		teams := make([]attr.Value, 0, len(v.TeamIDs))
 		for _, id := range v.TeamIDs {

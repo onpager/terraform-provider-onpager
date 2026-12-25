@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
@@ -19,144 +20,123 @@ import (
 
 var workCalendarCountryPattern = regexp.MustCompile(`^[A-Z][A-Z0-9_-]{1,15}$`)
 
-func temporalConfirmRevision(committed, observed int64, diagnostics *diag.Diagnostics) bool {
-	if committed == observed {
-		return true
-	}
-	diagnostics.AddError("Concurrent calendar change", fmt.Sprintf("The write committed revision %d, but the subsequent source-projection read returned revision %d. The committed identity/revision remain in state; run a fresh plan before retrying.", committed, observed))
-	return false
-}
-
 var workCalendarInstantPattern = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,6})?(Z|[+-]([01]\d|2[0-3]):[0-5]\d)?$`)
 
 var workCalendarWeekdays = []string{"MO", "TU", "WE", "TH", "FR", "SA", "SU"}
-var workCalendarWindowTypes = map[string]attr.Type{"starts_at": types.StringType, "ends_at": types.StringType}
-var workCalendarWindowType = types.ObjectType{AttrTypes: workCalendarWindowTypes}
-var workCalendarWeeklyTypes = map[string]attr.Type{"reference_date": types.StringType, "intervals": types.SetType{ElemType: workCalendarWindowType}}
-var workCalendarClockTypes = map[string]attr.Type{"reference_date": types.StringType, "windows": types.SetType{ElemType: workCalendarWindowType}}
+var workCalendarIntervalType = types.ObjectType{AttrTypes: map[string]attr.Type{"start": types.StringType, "end": types.StringType}}
+var workCalendarDayType = types.ListType{ElemType: workCalendarIntervalType}
+var workCalendarClockTypes = map[string]attr.Type{"start_time": types.StringType, "duration_seconds": types.Int64Type}
 
-type workCalendarWindow struct {
-	StartsAt types.String `tfsdk:"starts_at"`
-	EndsAt   types.String `tfsdk:"ends_at"`
+type workCalendarInterval struct {
+	Start types.String `tfsdk:"start"`
+	End   types.String `tfsdk:"end"`
 }
 type workCalendarModel struct {
-	RequestTimezone           types.String `tfsdk:"request_timezone"`
+	CalendarZone              types.String `tfsdk:"calendar_zone"`
+	ShortenMinutes            types.Int64  `tfsdk:"shorten_minutes"`
 	ID                        types.String `tfsdk:"id"`
 	TeamID                    types.String `tfsdk:"team_id"`
 	Name                      types.String `tfsdk:"name"`
 	Revision                  types.Int64  `tfsdk:"revision"`
 	AggregateRevision         types.Int64  `tfsdk:"aggregate_revision"`
-	BaseSchedule              types.Object `tfsdk:"base_schedule"`
-	WorkingWeekendSchedule    types.Object `tfsdk:"working_weekend_schedule"`
+	BaseSchedule              types.Map    `tfsdk:"base_schedule"`
+	WorkingWeekendSchedule    types.Map    `tfsdk:"working_weekend_schedule"`
 	InheritProductionCalendar types.Bool   `tfsdk:"inherit_production_calendar"`
 	ProductionCountryCode     types.String `tfsdk:"production_country_code"`
 }
 type workCalendarEntryModel struct {
-	RequestTimezone types.String `tfsdk:"request_timezone"`
-	ID              types.String `tfsdk:"id"`
-	TeamID          types.String `tfsdk:"team_id"`
-	CalendarID      types.String `tfsdk:"calendar_id"`
-	Revision        types.Int64  `tfsdk:"revision"`
-	Name            types.String `tfsdk:"name"`
-	Effect          types.String `tfsdk:"effect"`
-	RuleType        types.String `tfsdk:"rule_type"`
-	StartDate       types.String `tfsdk:"start_date"`
-	EndDate         types.String `tfsdk:"end_date"`
-	StartsAt        types.String `tfsdk:"starts_at"`
-	EndsAt          types.String `tfsdk:"ends_at"`
-	Weekdays        types.Set    `tfsdk:"weekdays"`
-	Month           types.Int64  `tfsdk:"month"`
-	Day             types.Int64  `tfsdk:"day"`
-	Clock           types.Object `tfsdk:"clock"`
+	CalendarZone types.String `tfsdk:"calendar_zone"`
+	ID           types.String `tfsdk:"id"`
+	TeamID       types.String `tfsdk:"team_id"`
+	CalendarID   types.String `tfsdk:"calendar_id"`
+	Revision     types.Int64  `tfsdk:"revision"`
+	Name         types.String `tfsdk:"name"`
+	Effect       types.String `tfsdk:"effect"`
+	RuleType     types.String `tfsdk:"rule_type"`
+	StartDate    types.String `tfsdk:"start_date"`
+	EndDate      types.String `tfsdk:"end_date"`
+	StartsAt     types.String `tfsdk:"starts_at"`
+	EndsAt       types.String `tfsdk:"ends_at"`
+	Weekdays     types.Set    `tfsdk:"weekdays"`
+	Month        types.Int64  `tfsdk:"month"`
+	Day          types.Int64  `tfsdk:"day"`
+	Clock        types.Object `tfsdk:"clock"`
 }
 
-func workCalendarWindowsInput(ctx context.Context, value types.Object, key string, minute bool) (string, []client.WorkCalendarWindow, error) {
+func workCalendarIdentity(name, zone string) error {
+	if name == "" || name != strings.TrimSpace(name) || strings.ContainsRune(name, 0) || utf8.RuneCountInString(name) > 200 {
+		return errors.New("name must have 1 through 200 characters without NUL or surrounding whitespace")
+	}
+	if err := client.ValidateTimezone(zone); err != nil {
+		return errors.New("calendar_zone must be a valid IANA zone")
+	}
+	return nil
+}
+
+// The API sorts and coalesces touching intervals. Reject ambiguous input
+// before writing so the ordered list always matches the persisted rule.
+func validateCalendarSchedule(schedule client.WorkCalendarSchedule, days []string) error {
+	if len(schedule) != len(days) {
+		return fmt.Errorf("provide exactly the days %s", strings.Join(days, ", "))
+	}
+	for _, day := range days {
+		intervals := schedule[day]
+		if intervals == nil || len(intervals) > 16 {
+			return fmt.Errorf("%s requires a list of up to 16 intervals, use [] for a closed day", day)
+		}
+		previous := ""
+		for _, v := range intervals {
+			if !workCalendarMinute(v.Start) || (v.End != "24:00" && !workCalendarMinute(v.End)) || v.Start >= v.End || v.Start <= previous {
+				return fmt.Errorf("%s requires increasing, non-touching local HH:MM intervals with start before end, only end may be 24:00", day)
+			}
+			previous = v.End
+		}
+	}
+	return nil
+}
+
+func workCalendarMinute(v string) bool {
+	t, err := time.Parse("15:04", v)
+	return err == nil && t.Format("15:04") == v
+}
+
+func workCalendarScheduleInput(ctx context.Context, value types.Map, days []string) (client.WorkCalendarSchedule, error) {
 	if value.IsNull() || value.IsUnknown() {
-		return "", nil, nil
+		return nil, errors.New("a complete weekday map is required")
 	}
-	fields := value.Attributes()
-	reference, ok := fields["reference_date"].(types.String)
-	if !ok || reference.IsNull() || reference.IsUnknown() {
-		return "", nil, errors.New("reference_date must be explicitly known")
-	}
-	date, err := time.Parse(time.DateOnly, reference.ValueString())
-	if err != nil || date.Year() < 1 {
-		return "", nil, errors.New("reference_date must use YYYY-MM-DD")
-	}
-	collection, ok := fields[key].(types.Set)
-	if !ok || collection.IsNull() || collection.IsUnknown() {
-		return "", nil, fmt.Errorf("%s must be an explicit set; use [] to clear a weekly schedule", key)
-	}
-	var windows []workCalendarWindow
-	if d := collection.ElementsAs(ctx, &windows, false); d.HasError() {
-		return "", nil, errors.New("could not decode dated windows")
-	}
-	if len(windows) > 512 || key == "windows" && (len(windows) == 0 || len(windows) > 7) {
-		return "", nil, errors.New("intervals allow at most 512 windows; recurring clocks require 1 through 7")
-	}
-	out := make([]client.WorkCalendarWindow, 0, len(windows))
-	for _, window := range windows {
-		start, explicitStart, startErr := temporalParse(window.StartsAt.ValueString())
-		end, explicitEnd, endErr := temporalParse(window.EndsAt.ValueString())
-		if startErr != nil || endErr != nil || !workCalendarInstantPattern.MatchString(window.StartsAt.ValueString()) || !workCalendarInstantPattern.MatchString(window.EndsAt.ValueString()) {
-			return "", nil, errors.New("dated windows require local datetime or RFC3339 values, at most microsecond precision")
+	result := make(client.WorkCalendarSchedule)
+	for day, v := range value.Elements() {
+		list, ok := v.(types.List)
+		if !ok || list.IsNull() || list.IsUnknown() {
+			return nil, fmt.Errorf("%s requires an interval list", day)
 		}
-		if minute && (start.Second() != 0 || end.Second() != 0 || start.Nanosecond() != 0 || end.Nanosecond() != 0) {
-			return "", nil, errors.New("weekly schedule windows require exact minute precision")
+		var intervals []workCalendarInterval
+		if d := list.ElementsAs(ctx, &intervals, false); d.HasError() {
+			return nil, fmt.Errorf("could not decode %s intervals", day)
 		}
-		if key == "windows" && (start.Nanosecond() != 0 || end.Nanosecond() != 0) {
-			return "", nil, errors.New("recurring clock windows require whole-second precision")
+		result[day] = make([]client.WorkCalendarInterval, 0, len(intervals))
+		for _, v := range intervals {
+			result[day] = append(result[day], client.WorkCalendarInterval{Start: v.Start.ValueString(), End: v.End.ValueString()})
 		}
-		if explicitStart == explicitEnd && !start.Before(end) {
-			return "", nil, errors.New("window starts_at must precede ends_at")
-		}
-		out = append(out, client.WorkCalendarWindow{StartsAt: window.StartsAt.ValueString(), EndsAt: window.EndsAt.ValueString()})
 	}
-	slices.SortFunc(out, func(a, b client.WorkCalendarWindow) int {
-		if n := strings.Compare(a.StartsAt, b.StartsAt); n != 0 {
-			return n
-		}
-		return strings.Compare(a.EndsAt, b.EndsAt)
-	})
-	return reference.ValueString(), out, nil
+	return result, validateCalendarSchedule(result, days)
 }
-func workCalendarWeeklyInput(ctx context.Context, value types.Object) (*client.WorkCalendarWeekly, error) {
-	reference, windows, err := workCalendarWindowsInput(ctx, value, "intervals", true)
-	if err != nil || windows == nil {
-		return nil, err
+
+func workCalendarScheduleState(schedule client.WorkCalendarSchedule, days []string) (types.Map, error) {
+	if err := validateCalendarSchedule(schedule, days); err != nil {
+		return types.MapNull(workCalendarDayType), err
 	}
-	if reference != client.WorkCalendarReferenceDate {
-		return nil, errors.New("weekly reference_date must be the fixed UTC source Monday 2024-01-01")
-	}
-	return &client.WorkCalendarWeekly{ReferenceDate: reference, Intervals: windows}, nil
-}
-func workCalendarWindowsState(ctx context.Context, reference, key string, windows []client.WorkCalendarWindow) (types.Object, error) {
-	attrs := workCalendarWeeklyTypes
-	if key == "windows" {
-		attrs = workCalendarClockTypes
-	}
-	values := make([]workCalendarWindow, 0, len(windows))
-	for _, window := range windows {
-		_, explicitStart, startErr := temporalParse(window.StartsAt)
-		_, explicitEnd, endErr := temporalParse(window.EndsAt)
-		if startErr != nil || endErr != nil || !explicitStart || !explicitEnd {
-			return types.ObjectNull(attrs), errors.New("OnPager returned an invalid dated window")
+	result := map[string]attr.Value{}
+	for day, intervals := range schedule {
+		values := make([]attr.Value, 0, len(intervals))
+		for _, v := range intervals {
+			values = append(values, types.ObjectValueMust(workCalendarIntervalType.AttrTypes, map[string]attr.Value{"start": types.StringValue(v.Start), "end": types.StringValue(v.End)}))
 		}
-		values = append(values, workCalendarWindow{StartsAt: types.StringValue(window.StartsAt), EndsAt: types.StringValue(window.EndsAt)})
+		result[day] = types.ListValueMust(workCalendarIntervalType, values)
 	}
-	set, d := types.SetValueFrom(ctx, workCalendarWindowType, values)
-	if d.HasError() {
-		return types.ObjectNull(attrs), errors.New("could not store dated windows")
-	}
-	out := types.ObjectValueMust(attrs, map[string]attr.Value{"reference_date": types.StringValue(reference), key: set})
-	if _, _, err := workCalendarWindowsInput(ctx, out, key, key == "intervals"); err != nil {
-		return types.ObjectNull(attrs), err
-	}
-	return out, nil
+	return types.MapValueMust(workCalendarDayType, result), nil
 }
-func workCalendarWeeklyState(ctx context.Context, v client.WorkCalendarWeekly) (types.Object, error) {
-	return workCalendarWindowsState(ctx, v.ReferenceDate, "intervals", v.Intervals)
-}
+
 func workCalendarCountryCodeError(value types.String) error {
 	if value.IsNull() || value.IsUnknown() {
 		return nil
@@ -167,30 +147,49 @@ func workCalendarCountryCodeError(value types.String) error {
 	return nil
 }
 
+func workCalendarSettingsError(m workCalendarModel) error {
+	if err := workCalendarIdentity(m.Name.ValueString(), m.CalendarZone.ValueString()); err != nil {
+		return err
+	}
+	switch m.ShortenMinutes.ValueInt64() {
+	case 0, 60, 120:
+	default:
+		return errors.New("shorten_minutes must be 0, 60 or 120")
+	}
+	return workCalendarCountryCodeError(m.ProductionCountryCode)
+}
 func workCalendarInput(ctx context.Context, m workCalendarModel) (client.WorkCalendarInput, error) {
-	if err := workCalendarCountryCodeError(m.ProductionCountryCode); err != nil {
+	if err := workCalendarSettingsError(m); err != nil {
 		return client.WorkCalendarInput{}, err
 	}
-	base, err := workCalendarWeeklyInput(ctx, m.BaseSchedule)
+	base, err := workCalendarScheduleInput(ctx, m.BaseSchedule, workCalendarWeekdays)
 	if err != nil {
-		return client.WorkCalendarInput{}, err
+		return client.WorkCalendarInput{}, fmt.Errorf("base_schedule: %w", err)
 	}
-	weekend, err := workCalendarWeeklyInput(ctx, m.WorkingWeekendSchedule)
+	weekend, err := workCalendarScheduleInput(ctx, m.WorkingWeekendSchedule, workCalendarWeekdays[5:])
 	if err != nil {
-		return client.WorkCalendarInput{}, err
+		return client.WorkCalendarInput{}, fmt.Errorf("working_weekend_schedule: %w", err)
 	}
-	return client.WorkCalendarInput{Name: m.Name.ValueString(), BaseSchedule: base, WorkingWeekendSchedule: weekend, InheritProductionCalendar: m.InheritProductionCalendar.ValueBool(), ProductionCountryCode: m.ProductionCountryCode.ValueString()}, nil
+	return client.WorkCalendarInput{Name: m.Name.ValueString(), CalendarZone: m.CalendarZone.ValueString(), ShortenMinutes: m.ShortenMinutes.ValueInt64(), BaseSchedule: base, WorkingWeekendSchedule: weekend, InheritProductionCalendar: m.InheritProductionCalendar.ValueBool(), ProductionCountryCode: m.ProductionCountryCode.ValueString()}, nil
 }
-func workCalendarState(ctx context.Context, v client.WorkCalendar) (workCalendarModel, error) {
-	out := workCalendarModel{ID: types.StringValue(v.ID), TeamID: types.StringValue(v.TeamID), Name: types.StringValue(v.Name), Revision: types.Int64Value(v.Revision), AggregateRevision: types.Int64Value(v.AggregateRevision), InheritProductionCalendar: types.BoolValue(v.InheritProductionCalendar), ProductionCountryCode: types.StringValue(v.ProductionCountryCode)}
+func workCalendarState(_ context.Context, v client.WorkCalendar) (workCalendarModel, error) {
+	m := workCalendarModel{
+		ID: types.StringValue(v.ID), TeamID: types.StringValue(v.TeamID), Revision: types.Int64Value(v.Revision), AggregateRevision: types.Int64Value(v.AggregateRevision),
+		Name: types.StringValue(v.Name), CalendarZone: types.StringValue(v.CalendarZone), ShortenMinutes: types.Int64Value(v.ShortenMinutes),
+		ProductionCountryCode: types.StringValue(v.ProductionCountryCode), InheritProductionCalendar: types.BoolValue(v.InheritProductionCalendar),
+	}
+	if err := workCalendarSettingsError(m); err != nil {
+		return m, err
+	}
 	var err error
-	out.BaseSchedule, err = workCalendarWeeklyState(ctx, *v.BaseSchedule)
+	m.BaseSchedule, err = workCalendarScheduleState(v.BaseSchedule, workCalendarWeekdays)
 	if err != nil {
-		return out, err
+		return m, err
 	}
-	out.WorkingWeekendSchedule, err = workCalendarWeeklyState(ctx, *v.WorkingWeekendSchedule)
-	return out, err
+	m.WorkingWeekendSchedule, err = workCalendarScheduleState(v.WorkingWeekendSchedule, workCalendarWeekdays[5:])
+	return m, err
 }
+
 func workCalendarNullableString(v string) types.String {
 	if v == "" {
 		return types.StringNull()
@@ -212,7 +211,13 @@ func workCalendarEquivalentInstant(prior types.String, actual string) types.Stri
 	return workCalendarNullableString(actual)
 }
 func workCalendarEntryInput(ctx context.Context, m workCalendarEntryModel) (client.WorkCalendarEntryInput, error) {
-	in := client.WorkCalendarEntryInput{Name: m.Name.ValueString(), Effect: m.Effect.ValueString(), RuleType: m.RuleType.ValueString(), StartDate: m.StartDate.ValueString(), EndDate: m.EndDate.ValueString(), StartsAt: m.StartsAt.ValueString(), EndsAt: m.EndsAt.ValueString(), Month: m.Month.ValueInt64(), Day: m.Day.ValueInt64()}
+	in := client.WorkCalendarEntryInput{CalendarZone: m.CalendarZone.ValueString(), Name: m.Name.ValueString(), Effect: m.Effect.ValueString(), RuleType: m.RuleType.ValueString(), StartDate: m.StartDate.ValueString(), EndDate: m.EndDate.ValueString(), StartsAt: m.StartsAt.ValueString(), EndsAt: m.EndsAt.ValueString(), Month: m.Month.ValueInt64(), Day: m.Day.ValueInt64()}
+	if err := workCalendarIdentity(in.Name, in.CalendarZone); err != nil {
+		return in, err
+	}
+	if in.Effect != "working" && in.Effect != "non_working" {
+		return in, errors.New("effect must be working or non_working")
+	}
 	if !m.Weekdays.IsNull() && !m.Weekdays.IsUnknown() {
 		if d := m.Weekdays.ElementsAs(ctx, &in.Weekdays, false); d.HasError() {
 			return in, errors.New("could not decode weekdays")
@@ -264,8 +269,8 @@ func workCalendarEntryInput(ctx context.Context, m workCalendarEntryModel) (clie
 	}
 	for _, v := range []string{in.StartDate, in.EndDate} {
 		if v != "" {
-			if _, err := time.Parse(time.DateOnly, v); err != nil {
-				return in, errors.New("source dates must use YYYY-MM-DD")
+			if d, err := time.Parse(time.DateOnly, v); err != nil || d.Year() < 1 {
+				return in, errors.New("calendar dates must use YYYY-MM-DD with year 0001 through 9999")
 			}
 		}
 	}
@@ -274,15 +279,15 @@ func workCalendarEntryInput(ctx context.Context, m workCalendarEntryModel) (clie
 	}
 	for _, v := range []string{in.StartsAt, in.EndsAt} {
 		if v != "" {
-			if _, _, err := temporalParse(v); err != nil || !workCalendarInstantPattern.MatchString(v) {
-				return in, errors.New("timestamps must use YYYY-MM-DDTHH:mm:ss with optional RFC3339 offset and at most microsecond precision")
+			if d, err := time.Parse(time.RFC3339Nano, v); err != nil || !workCalendarInstantPattern.MatchString(v) || d.UTC().Year() < 1 || d.UTC().Year() > 9999 {
+				return in, errors.New("timestamps must use RFC3339 with an explicit offset and at most six fractional digits")
 			}
 		}
 	}
 	if in.StartsAt != "" && in.EndsAt != "" {
-		a, explicitA, _ := temporalParse(in.StartsAt)
-		b, explicitB, _ := temporalParse(in.EndsAt)
-		if explicitA == explicitB && !a.Before(b) {
+		a, _ := time.Parse(time.RFC3339Nano, in.StartsAt)
+		b, _ := time.Parse(time.RFC3339Nano, in.EndsAt)
+		if !a.Before(b) {
 			return in, errors.New("starts_at must be before ends_at")
 		}
 	}
@@ -295,30 +300,28 @@ func workCalendarEntryInput(ctx context.Context, m workCalendarEntryModel) (clie
 		}
 	}
 	if in.RuleType == "yearly" {
+		if in.Month < 1 || in.Month > 12 || in.Day < 1 || in.Day > 31 {
+			return in, errors.New("invalid yearly month/day")
+		}
 		date := time.Date(2024, time.Month(in.Month), int(in.Day), 0, 0, 0, 0, time.UTC)
 		if int64(date.Month()) != in.Month || int64(date.Day()) != in.Day {
 			return in, errors.New("invalid yearly month/day")
 		}
 	}
 	if supplied["clock"] {
-		reference, windows, err := workCalendarWindowsInput(ctx, m.Clock, "windows", false)
-		if err != nil {
-			return in, err
+		fields := m.Clock.Attributes()
+		clock := fields["start_time"].(types.String).ValueString()
+		seconds := fields["duration_seconds"].(types.Int64).ValueInt64()
+		t, err := time.Parse("15:04:05", clock)
+		if err != nil || t.Format("15:04:05") != clock || seconds < 1 || seconds > 86400 || int64(t.Hour()*3600+t.Minute()*60+t.Second())+seconds > 86400 {
+			return in, errors.New("clock requires local HH:MM:SS and a positive duration_seconds ending by local midnight")
 		}
-		expected := client.WorkCalendarReferenceDate
-		if in.RuleType == "yearly" {
-			expected = fmt.Sprintf("2024-%02d-%02d", in.Month, in.Day)
-		}
-		if reference != expected {
-			return in, fmt.Errorf("clock reference_date must be the fixed source date %s", expected)
-		}
-		in.Clock = &client.WorkCalendarClock{ReferenceDate: reference, Windows: windows}
+		in.Clock = &client.WorkCalendarClock{StartTime: clock, DurationSeconds: seconds}
 	}
-
 	return in, nil
 }
 func workCalendarEntryState(ctx context.Context, team string, v client.WorkCalendarEntry) (workCalendarEntryModel, error) {
-	out := workCalendarEntryModel{ID: types.StringValue(v.ID), TeamID: types.StringValue(team), CalendarID: types.StringValue(v.CalendarID), Revision: types.Int64Value(v.Revision), Name: types.StringValue(v.Name), Effect: types.StringValue(v.Effect), RuleType: types.StringValue(v.RuleType), StartDate: workCalendarNullableString(v.StartDate), EndDate: workCalendarNullableString(v.EndDate), StartsAt: workCalendarNullableString(v.StartsAt), EndsAt: workCalendarNullableString(v.EndsAt), Month: workCalendarNullableInt(v.Month), Day: workCalendarNullableInt(v.Day), Weekdays: types.SetNull(types.StringType), Clock: types.ObjectNull(workCalendarClockTypes)}
+	out := workCalendarEntryModel{CalendarZone: types.StringValue(v.CalendarZone), ID: types.StringValue(v.ID), TeamID: types.StringValue(team), CalendarID: types.StringValue(v.CalendarID), Revision: types.Int64Value(v.Revision), Name: types.StringValue(v.Name), Effect: types.StringValue(v.Effect), RuleType: types.StringValue(v.RuleType), StartDate: workCalendarNullableString(v.StartDate), EndDate: workCalendarNullableString(v.EndDate), StartsAt: workCalendarNullableString(v.StartsAt), EndsAt: workCalendarNullableString(v.EndsAt), Month: workCalendarNullableInt(v.Month), Day: workCalendarNullableInt(v.Day), Weekdays: types.SetNull(types.StringType), Clock: types.ObjectNull(workCalendarClockTypes)}
 	if len(v.Weekdays) > 0 {
 		value, d := types.SetValueFrom(ctx, types.StringType, v.Weekdays)
 		if d.HasError() {
@@ -327,14 +330,10 @@ func workCalendarEntryState(ctx context.Context, team string, v client.WorkCalen
 		out.Weekdays = value
 	}
 	if v.Clock != nil {
-		var err error
-		out.Clock, err = workCalendarWindowsState(ctx, v.Clock.ReferenceDate, "windows", v.Clock.Windows)
-		if err != nil {
-			return out, err
-		}
+		out.Clock = types.ObjectValueMust(workCalendarClockTypes, map[string]attr.Value{"start_time": types.StringValue(v.Clock.StartTime), "duration_seconds": types.Int64Value(v.Clock.DurationSeconds)})
 	}
-
-	return out, nil
+	_, err := workCalendarEntryInput(ctx, out)
+	return out, err
 }
 
 // temporalParse validates syntax without resolving a local time in any zone.
@@ -452,105 +451,6 @@ func temporalContainsLocal(value attr.Value) bool {
 		}
 	}
 	return false
-}
-
-type temporalWindowSnapshot struct {
-	Reference string                      `json:"reference"`
-	Windows   []client.WorkCalendarWindow `json:"windows"`
-}
-
-func temporalSnapshot(ctx context.Context, value types.Object, key string) (temporalWindowSnapshot, bool) {
-	ref, windows, err := workCalendarWindowsInput(ctx, value, key, key == "intervals")
-	return temporalWindowSnapshot{Reference: ref, Windows: windows}, err == nil && windows != nil
-}
-func temporalWindowUnion(windows []client.WorkCalendarWindow) ([][2]time.Time, bool) {
-	intervals := make([][2]time.Time, 0, len(windows))
-	for _, w := range windows {
-		a, ea := time.Parse(time.RFC3339Nano, w.StartsAt)
-		b, eb := time.Parse(time.RFC3339Nano, w.EndsAt)
-		if ea != nil || eb != nil || !a.Before(b) {
-			return nil, false
-		}
-		intervals = append(intervals, [2]time.Time{a, b})
-	}
-	slices.SortFunc(intervals, func(a, b [2]time.Time) int { return a[0].Compare(b[0]) })
-	merged := [][2]time.Time{}
-	for _, v := range intervals {
-		last := len(merged) - 1
-		if last >= 0 && !v[0].After(merged[last][1]) {
-			if v[1].After(merged[last][1]) {
-				merged[last][1] = v[1]
-			}
-		} else {
-			merged = append(merged, v)
-		}
-	}
-	return merged, true
-}
-func temporalWindowsEquivalent(a, b temporalWindowSnapshot) bool {
-	if a.Reference != b.Reference {
-		return false
-	}
-	x, validX := temporalWindowUnion(a.Windows)
-	y, validY := temporalWindowUnion(b.Windows)
-	if !validX || !validY || len(x) != len(y) {
-		return false
-	}
-	for i := range x {
-		if !x[i][0].Equal(y[i][0]) || !x[i][1].Equal(y[i][1]) {
-			return false
-		}
-	}
-	return true
-}
-func (b temporalBindings) windows(ctx context.Context, key string, prior, actual types.Object, windowKey string, written bool) types.Object {
-	wanted, hasWanted := temporalSnapshot(ctx, prior, windowKey)
-	got, hasGot := temporalSnapshot(ctx, actual, windowKey)
-	if !hasGot {
-		delete(b, key)
-		return actual
-	}
-	wantedJSON, _ := json.Marshal(wanted)
-	actualJSON, _ := json.Marshal(got)
-	preserve := hasWanted && temporalWindowsEquivalent(wanted, got)
-	if hasWanted && temporalContainsLocal(prior) {
-		old, exists := b[key]
-		var saved temporalWindowSnapshot
-		if exists && old.Input == string(wantedJSON) && json.Unmarshal([]byte(old.Response), &saved) == nil && temporalWindowsEquivalent(saved, got) {
-			preserve = true
-		}
-		// A successful mutation is the authority for resolving local inputs. The
-		// provider records that exact response and never calculates its timezone.
-		if written && wanted.Reference == got.Reference {
-			preserve = true
-		}
-	}
-	next := actual
-	if preserve {
-		next = prior
-	} else {
-		wantedJSON = actualJSON
-	}
-	b[key] = temporalBinding{Input: string(wantedJSON), Response: string(actualJSON)}
-	return next
-}
-
-func workCalendarReconcileState(ctx context.Context, prior, next workCalendarModel, b temporalBindings, written bool) workCalendarModel {
-	next.BaseSchedule = b.windows(ctx, "base_schedule", prior.BaseSchedule, next.BaseSchedule, "intervals", written)
-	next.WorkingWeekendSchedule = b.windows(ctx, "working_weekend_schedule", prior.WorkingWeekendSchedule, next.WorkingWeekendSchedule, "intervals", written)
-	next.RequestTimezone = prior.RequestTimezone
-	return next
-}
-func workCalendarEntryReconcileState(ctx context.Context, prior, next workCalendarEntryModel, b temporalBindings, written bool) workCalendarEntryModel {
-	next.StartsAt = b.value("starts_at", prior.StartsAt, next.StartsAt.ValueString(), written)
-	next.EndsAt = b.value("ends_at", prior.EndsAt, next.EndsAt.ValueString(), written)
-	next.Clock = b.windows(ctx, "clock", prior.Clock, next.Clock, "windows", written)
-	next.RequestTimezone = prior.RequestTimezone
-	return next
-}
-func workCalendarClockProjectionMatches(ctx context.Context, value types.Object, actual *client.WorkCalendarClock) bool {
-	prior, ok := temporalSnapshot(ctx, value, "windows")
-	return ok && actual.ReferenceDate == prior.Reference
 }
 
 func temporalUnknown(value attr.Value) bool {

@@ -47,7 +47,7 @@ func botSecretAllowed(m, k string) bool {
 		return true
 	case "app_token":
 		return m == "slack"
-	case "action_secret":
+	case "action_secret", "slash_secret":
 		return m == "mattermost"
 	case "webhook_secret":
 		return m == "telegram" || m == "pachca"
@@ -143,7 +143,7 @@ func validateBotInput(m string, in BotInput, writing bool) error {
 	}
 	for key, change := range in.Secrets {
 		if !botSecretAllowed(m, key) {
-			return errors.New("secrets contains a key unsupported by the configured messenger; use token/proxy_url, Slack app_token, Mattermost action_secret or Telegram/Pachca webhook_secret")
+			return errors.New("secrets contains a key unsupported by the configured messenger; use token/proxy_url, Slack app_token, Mattermost action_secret/slash_secret or Telegram/Pachca webhook_secret")
 		}
 		// Only supported, fixed key names enter diagnostics; never include values
 		// or an arbitrary user-supplied map key, which may itself contain a secret.
@@ -159,6 +159,9 @@ func validateBotInput(m string, in BotInput, writing bool) error {
 		case "replace":
 			if change.Value == "" || strings.TrimSpace(change.Value) == "" || !botText(change.Value, 16384) {
 				return errors.New(field + ".value must be nonempty valid UTF-8, at most 16384 bytes, without control characters or whitespace-only text when action is replace")
+			}
+			if key == "slash_secret" && (strings.ContainsAny(change.Value, " \t") || change.Value == in.Secrets["token"].Value || change.Value == in.Secrets["action_secret"].Value) {
+				return errors.New("secrets.slash_secret.value must be distinct from token and action_secret and contain no spaces or tabs")
 			}
 			if key == "proxy_url" && !validBotProxyURL(change.Value) {
 				return errors.New(field + ".value must be an HTTP(S) proxy URL without query or fragment")

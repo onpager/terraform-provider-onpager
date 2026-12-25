@@ -12,7 +12,7 @@ import (
 	"github.com/onpager/terraform-provider-onpager/internal/client"
 )
 
-const inhibitionJSON = `{"id":"11111111-1111-4111-8111-111111111111","revision":7,"name":"Passive","source_expression":"false","target_expression":"false","matchers":[{"source":" app/name ","target":"target.name"}],"resolved_target_action":"keep","enabled":false,"index_state":"ready","author":{"user_id":null,"service_account_id":"22222222-2222-4222-8222-222222222222"},"created_at":"2026-11-04T00:00:00Z","updated_at":"2026-11-04T00:00:00Z"}`
+const inhibitionJSON = `{"id":"11111111-1111-4111-8111-111111111111","revision":7,"name":"Passive","source_expression":"false","target_expression":"false","matchers":[{"source":" app/name ","target":"target.name"}],"resolved_target_action":"keep","source_wait_seconds":0,"enabled":false,"index_state":"ready","author":{"user_id":null,"service_account_id":"22222222-2222-4222-8222-222222222222"},"created_at":"2026-11-04T00:00:00Z","updated_at":"2026-11-04T00:00:00Z"}`
 
 func inhibitionInput() client.InhibitionInput {
 	return client.InhibitionInput{Name: "Passive", SourceExpression: "false", TargetExpression: "false", Matchers: []client.InhibitionMatcher{{Source: " app/name ", Target: "target.name"}}, ResolvedTargetAction: "keep", Enabled: false}
@@ -39,7 +39,7 @@ func TestInhibitionAtomicDisabledCreateOwnRevisionAndDelete(t *testing.T) {
 			if e := json.NewDecoder(r.Body).Decode(&body); e != nil {
 				t.Fatal(e)
 			}
-			if len(body) != 6 || string(body["enabled"]) != "false" || string(body["matchers"]) != `[{"source":" app/name ","target":"target.name"}]` {
+			if len(body) != 7 || string(body["source_wait_seconds"]) != "0" || string(body["enabled"]) != "false" || string(body["matchers"]) != `[{"source":" app/name ","target":"target.name"}]` {
 				t.Fatalf("lost typed false/literal keys: %s", body)
 			}
 			if r.Method == "PUT" {

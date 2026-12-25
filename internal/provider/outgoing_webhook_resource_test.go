@@ -24,7 +24,7 @@ var webhookSecretType = types.ObjectType{AttrTypes: map[string]attr.Type{"action
 
 func outgoingValues(team string) map[string]attr.Value {
 	req := types.ObjectValueMust(webhookRequestTypes, map[string]attr.Value{"method": types.StringValue("POST"), "endpoint": types.StringValue("https://passive.invalid/hook"), "body_format": types.StringValue("json"), "body_template": types.StringValue("{}"), "content_type": types.StringValue(""), "verify_ssl": types.BoolValue(true), "timeout_seconds": types.Int64Value(5), "query": types.ListNull(webhookPairType), "headers": types.ListNull(webhookPairType), "form": types.ListNull(webhookPairType), "auth": types.ObjectValueMust(webhookAuthType.AttrTypes, map[string]attr.Value{"kind": types.StringValue("none"), "username": types.StringValue(""), "password_secret": types.StringValue(""), "token_secret": types.StringValue("")})})
-	v := map[string]attr.Value{"id": types.StringValue(fService), "display_name": types.StringValue("Passive"), "purpose": types.StringValue("notification"), "enabled": types.BoolValue(false), "etag": types.StringValue(`"7"`), "runtime_status": types.StringValue("disabled"), "request_id": types.StringValue(fOtherTeam), "request": req, "recipient_fields": types.ListNull(webhookRecipientType), "secrets": types.MapValueMust(webhookSecretType, map[string]attr.Value{"token": types.ObjectValueMust(webhookSecretType.AttrTypes, map[string]attr.Value{"action": types.StringValue("replace"), "value": types.StringValue("private-value")})}), "secret_keys": types.ListValueMust(types.StringType, []attr.Value{types.StringValue("token")})}
+	v := map[string]attr.Value{"id": types.StringValue(fService), "channel_id": types.StringValue(fOtherTeam), "display_name": types.StringValue("Passive"), "purpose": types.StringValue("notification"), "enabled": types.BoolValue(false), "etag": types.StringValue(`"7"`), "runtime_status": types.StringValue("disabled"), "request_id": types.StringValue(fOtherTeam), "request": req, "recipient_fields": types.ListNull(webhookRecipientType), "secrets": types.MapValueMust(webhookSecretType, map[string]attr.Value{"token": types.ObjectValueMust(webhookSecretType.AttrTypes, map[string]attr.Value{"action": types.StringValue("replace"), "value": types.StringValue("private-value")})}), "secret_keys": types.ListValueMust(types.StringType, []attr.Value{types.StringValue("token")})}
 	if team != "" {
 		v["team_id"] = types.StringValue(team)
 	}
@@ -36,7 +36,7 @@ func outgoingView(w http.ResponseWriter, team string) {
 	if team != "" {
 		scope = fmt.Sprintf("%q", team)
 	}
-	fmt.Fprintf(w, `{"id":%q,"scope":{"team_id":%s},"purpose":"notification","display_name":"Passive","enabled":false,"etag":"\"7\"","request":{"method":"POST","endpoint":"https://passive.invalid/hook","body_format":"json","body_template":"{}","verify_ssl":true,"timeout_seconds":5,"auth":{"kind":"none"}},"recipient_fields":[],"secrets":[{"key":"token","has_value":true}],"runtime_status":"disabled"}`, fService, scope)
+	fmt.Fprintf(w, `{"id":%q,"channel_id":%q,"scope":{"team_id":%s},"purpose":"notification","display_name":"Passive","enabled":false,"etag":"\"7\"","request":{"method":"POST","endpoint":"https://passive.invalid/hook","body_format":"json","body_template":"{}","verify_ssl":true,"timeout_seconds":5,"auth":{"kind":"none"}},"recipient_fields":[],"secrets":[{"key":"token","has_value":true}],"runtime_status":"disabled"}`, fService, fOtherTeam, scope)
 }
 
 func TestOutgoingWebhookResourceDirectLifecycleAndSecretPersistence(t *testing.T) {
@@ -87,6 +87,12 @@ func TestOutgoingWebhookResourceDirectLifecycleAndSecretPersistence(t *testing.T
 			r.Update(t.Context(), resource.UpdateRequest{State: refreshed.State, Plan: tfsdk.Plan{Schema: s, Raw: p.Raw}}, &updated)
 			if updated.Diagnostics.HasError() {
 				t.Fatal(updated.Diagnostics)
+			}
+			for _, saved := range []tfsdk.State{created.State, refreshed.State, updated.State} {
+				var channel types.String
+				if saved.GetAttribute(t.Context(), path.Root("channel_id"), &channel).HasError() || channel.ValueString() != fOtherTeam {
+					t.Error("lost delivery channel identity")
+				}
 			}
 			var deleted resource.DeleteResponse
 			r.Delete(t.Context(), resource.DeleteRequest{State: updated.State}, &deleted)
@@ -224,6 +230,10 @@ func TestOutgoingWebhookResourceImportsSecretsReadOnly(t *testing.T) {
 	r.Read(t.Context(), resource.ReadRequest{State: imported.State}, &read)
 	if read.Diagnostics.HasError() {
 		t.Fatal(read.Diagnostics)
+	}
+	var channel types.String
+	if read.State.GetAttribute(t.Context(), path.Root("channel_id"), &channel).HasError() || channel.ValueString() != fOtherTeam {
+		t.Fatal("import lost delivery channel")
 	}
 	var secrets types.Map
 	read.State.GetAttribute(t.Context(), path.Root("secrets"), &secrets)

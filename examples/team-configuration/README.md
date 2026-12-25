@@ -49,8 +49,8 @@ Every optional input defaults to `null`.
 | `team_alert_template` | `delivery_provider`, `language`, `format`, `body` strings | Creates a team `alert_direct` notification-template override for explicit `ru` or `en`. Each language inherits separately. Zvonok requires `plain` format. Null leaves inheritance unchanged. |
 | `temporary_override` | `starts_at`, `ends_at` strings | Creates a one-off override for the operator using whole-second RFC3339 timestamps with explicit offsets. |
 
-The work calendar uses a fixed 2024 UTC source week for recurring weekly
-intervals. Choose `rotation_starts_at` separately for the intended coverage start.
+The calendar and rotation use UTC for recurring hours. Choose a future
+`rotation_starts_at` and future override times for the intended coverage.
 
 ## Ownership and outputs
 

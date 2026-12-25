@@ -22,3 +22,7 @@ resource "onpager_outgoing_webhook" "example" {
 # Credential example: declare secrets = { token = { action = "replace",
 # value = var.webhook_token } } and request.auth = { kind = "bearer",
 # token_secret = "token" }. Mark webhook_token sensitive; it persists in state.
+
+output "delivery_channel_id" {
+  value = onpager_outgoing_webhook.example.channel_id
+}

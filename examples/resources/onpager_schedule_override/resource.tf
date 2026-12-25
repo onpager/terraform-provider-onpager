@@ -3,8 +3,9 @@
 resource "onpager_schedule_override" "example" {
   schedule_id = var.schedule_id
   user_id     = var.user_id
-  starts_at   = "2027-01-05T09:00:00"
-  ends_at     = "2027-01-05T17:00:00"
+  target      = { kind = "schedule" }
+  starts_at   = "2037-01-06T09:00:00"
+  ends_at     = "2037-01-06T17:00:00"
 }
 
 variable "schedule_id" {

@@ -60,13 +60,18 @@ configuration, Vault integration and timezone semantics.
 - [Data source reference](docs/data-sources)
 - [Examples](examples)
 
-The provider includes 38 resources and seven data sources. Reference schemas are
+The provider includes 44 resources and seven data sources. Reference schemas are
 built from the provider with `tfplugindocs`; templates contain lifecycle,
 permissions and import contracts.
 
 [Local users](docs/resources/user.md) support creation with a write-only initial
 password, metadata updates, activation and UUID import. Destroy deactivates the
 user and revokes sessions/PATs; identity and history are retained.
+
+[Production calendar years](docs/resources/production_calendar_year.md) manage
+the weekend pattern and manual dates independently of synchronized source data.
+Work calendars and rotations require Control with declaration endpoints for
+calendar-local settings and retirement of individual rotations and overrides.
 
 [Routing settings](docs/resources/routing_settings.md) own the tenant's fallback
 recipient. [Team responder policies](docs/resources/team_responder_policy.md)

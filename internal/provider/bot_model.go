@@ -27,6 +27,7 @@ type botModel struct {
 	Secrets       types.Map    `tfsdk:"secrets"`
 	SecretKeys    types.Set    `tfsdk:"secret_keys"`
 	CallbackURL   types.String `tfsdk:"callback_url"`
+	SlashURL      types.String `tfsdk:"slash_url"`
 	Runtime       types.Object `tfsdk:"runtime"`
 }
 
@@ -228,10 +229,12 @@ func botCommittedState(plan, prior botModel, id string, in client.BotInput, crea
 		k := map[string]string{"telegram": "bot_account", "pachca": "bot_account", "slack": "workspace", "mattermost": "team", "discord": "guild"}[m.Messenger.ValueString()]
 		m.ScopeKind = types.StringValue(k)
 		m.CallbackURL = types.StringValue("")
+		m.SlashURL = types.StringValue("")
 	} else {
 		m.ScopeID = prior.ScopeID
 		m.ScopeKind = prior.ScopeKind
 		m.CallbackURL = prior.CallbackURL
+		m.SlashURL = prior.SlashURL
 	}
 	present := map[string]bool{}
 	if !create {
@@ -261,7 +264,7 @@ func botCommittedState(plan, prior botModel, id string, in client.BotInput, crea
 	return m
 }
 func botState(v client.Bot, prior botModel) (botModel, diag.Diagnostics) {
-	m := botModel{ID: types.StringValue(v.ID), Messenger: types.StringValue(v.Messenger), DisplayName: types.StringValue(v.DisplayName), PublicHandle: types.StringValue(v.PublicHandle), EnrollmentURL: types.StringValue(v.EnrollmentURL), Enabled: types.BoolValue(v.Enabled), Visibility: types.StringValue(v.Visibility), TeamIDs: botStrings(v.TeamIDs), Configuration: types.ObjectValueMust(botConfigurationTypes, map[string]attr.Value{"mode": types.StringValue(v.Configuration.Mode), "base_url": providerBaseURLState(prior.Configuration, v.Configuration.BaseURL), "allowed_updates": botStrings(v.Configuration.AllowedUpdates)}), Pacing: types.ObjectValueMust(botPacingTypes, map[string]attr.Value{"requests": types.Int64Value(v.Pacing.Requests), "window_ms": types.Int64Value(v.Pacing.WindowMS), "search_requests": types.Int64Value(v.Pacing.SearchRequests)}), ScopeID: types.StringValue(v.AddressingScope.ID), ScopeKind: types.StringValue(v.AddressingScope.Kind), Secrets: prior.Secrets, SecretKeys: botStrings(v.SecretKeys), CallbackURL: types.StringValue(v.CallbackURL), Runtime: types.ObjectValueMust(botRuntimeTypes, map[string]attr.Value{"state": types.StringValue(v.Runtime.State), "error_code": types.StringValue(v.Runtime.ErrorCode), "last_probe_at": types.StringValue(v.Runtime.LastProbeAt), "observed_at": types.StringValue(v.Runtime.ObservedAt)})}
+	m := botModel{ID: types.StringValue(v.ID), Messenger: types.StringValue(v.Messenger), DisplayName: types.StringValue(v.DisplayName), PublicHandle: types.StringValue(v.PublicHandle), EnrollmentURL: types.StringValue(v.EnrollmentURL), Enabled: types.BoolValue(v.Enabled), Visibility: types.StringValue(v.Visibility), TeamIDs: botStrings(v.TeamIDs), Configuration: types.ObjectValueMust(botConfigurationTypes, map[string]attr.Value{"mode": types.StringValue(v.Configuration.Mode), "base_url": providerBaseURLState(prior.Configuration, v.Configuration.BaseURL), "allowed_updates": botStrings(v.Configuration.AllowedUpdates)}), Pacing: types.ObjectValueMust(botPacingTypes, map[string]attr.Value{"requests": types.Int64Value(v.Pacing.Requests), "window_ms": types.Int64Value(v.Pacing.WindowMS), "search_requests": types.Int64Value(v.Pacing.SearchRequests)}), ScopeID: types.StringValue(v.AddressingScope.ID), ScopeKind: types.StringValue(v.AddressingScope.Kind), Secrets: prior.Secrets, SecretKeys: botStrings(v.SecretKeys), CallbackURL: types.StringValue(v.CallbackURL), SlashURL: types.StringValue(v.SlashURL), Runtime: types.ObjectValueMust(botRuntimeTypes, map[string]attr.Value{"state": types.StringValue(v.Runtime.State), "error_code": types.StringValue(v.Runtime.ErrorCode), "last_probe_at": types.StringValue(v.Runtime.LastProbeAt), "observed_at": types.StringValue(v.Runtime.ObservedAt)})}
 	if m.Secrets.IsUnknown() {
 		m.Secrets = types.MapNull(botSecretType)
 	} else if !m.Secrets.IsNull() {

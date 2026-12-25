@@ -167,3 +167,18 @@ func TestChainPlanRestoresDefaultWhenImportanceIsRemoved(t *testing.T) {
 		t.Fatal("changing the planned default must allow the ETag to change")
 	}
 }
+
+func TestChainTeamDisasterRoundTrip(t *testing.T) {
+	var step client.ChainStep
+	if err := json.Unmarshal([]byte(`{"kind":"notify_team","target_team_id":"11111111-1111-4111-8111-111111111111","importance":"disaster"}`), &step); err != nil {
+		t.Fatal(err)
+	}
+	input, d := chainPayload(t.Context(), testChain(t, []client.ChainStep{step}))
+	if d.HasError() {
+		t.Fatal(d)
+	}
+	body, err := json.Marshal(input.Steps[0])
+	if err != nil || string(body) != `{"kind":"notify_team","target_team_id":"11111111-1111-4111-8111-111111111111","importance":"disaster"}` {
+		t.Fatalf("team escalation lost: %s %v", body, err)
+	}
+}

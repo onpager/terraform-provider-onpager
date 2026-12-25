@@ -4,6 +4,7 @@ resource "onpager_inhibition_rule" "example" {
   source_expression      = "labels['component'] == 'database'"
   target_expression      = "labels['component'] == 'application'"
   resolved_target_action = "release"
+  source_wait_seconds    = 30
   enabled                = false
 
   matchers = [{

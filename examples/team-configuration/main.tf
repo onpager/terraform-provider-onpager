@@ -91,28 +91,35 @@ resource "onpager_service_alert_filter" "monitoring" {
 }
 
 resource "onpager_work_calendar" "office" {
-  team_id = onpager_team.operations.id
-  name    = "Office hours"
+  team_id       = onpager_team.operations.id
+  name          = "Office hours"
+  calendar_zone = "UTC"
+
   base_schedule = {
-    reference_date = "2024-01-01"
-    intervals = [
-      { starts_at = "2024-01-01T09:00:00Z", ends_at = "2024-01-01T17:00:00Z" },
-      { starts_at = "2024-01-02T09:00:00Z", ends_at = "2024-01-02T17:00:00Z" },
-      { starts_at = "2024-01-03T09:00:00Z", ends_at = "2024-01-03T17:00:00Z" },
-      { starts_at = "2024-01-04T09:00:00Z", ends_at = "2024-01-04T17:00:00Z" },
-      { starts_at = "2024-01-05T09:00:00Z", ends_at = "2024-01-05T17:00:00Z" },
-    ]
+    MO = [{ start = "09:00", end = "17:00" }]
+    TU = [{ start = "09:00", end = "17:00" }]
+    WE = [{ start = "09:00", end = "17:00" }]
+    TH = [{ start = "09:00", end = "17:00" }]
+    FR = [{ start = "09:00", end = "17:00" }]
+    SA = []
+    SU = []
+  }
+
+  working_weekend_schedule = {
+    SA = []
+    SU = []
   }
 }
 
 resource "onpager_work_calendar_entry" "new_year" {
-  team_id     = onpager_team.operations.id
-  calendar_id = onpager_work_calendar.office.id
-  name        = "New Year"
-  effect      = "non_working"
-  rule_type   = "yearly"
-  month       = 1
-  day         = 1
+  team_id       = onpager_team.operations.id
+  calendar_id   = onpager_work_calendar.office.id
+  calendar_zone = onpager_work_calendar.office.calendar_zone
+  name          = "New Year"
+  effect        = "non_working"
+  rule_type     = "yearly"
+  month         = 1
+  day           = 1
 }
 
 resource "onpager_schedule" "primary" {
@@ -122,10 +129,11 @@ resource "onpager_schedule" "primary" {
 }
 
 resource "onpager_schedule_rotation" "primary" {
-  schedule_id    = onpager_schedule.primary.id
-  effective_from = var.rotation_starts_at
-  starts_at      = var.rotation_starts_at
-  user_ids       = [onpager_team_membership.operator.user_id]
+  schedule_id     = onpager_schedule.primary.id
+  recurrence_zone = "UTC"
+  effective_from  = var.rotation_starts_at
+  starts_at       = var.rotation_starts_at
+  user_ids        = [onpager_team_membership.operator.user_id]
   recurrence = {
     every = 1
     unit  = "weeks"
@@ -136,6 +144,7 @@ resource "onpager_schedule_override" "temporary" {
   count       = var.temporary_override == null ? 0 : 1
   schedule_id = onpager_schedule.primary.id
   user_id     = onpager_team_membership.operator.user_id
+  target      = { kind = "schedule" }
   starts_at   = var.temporary_override.starts_at
   ends_at     = var.temporary_override.ends_at
 }

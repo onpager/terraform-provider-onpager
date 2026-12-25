@@ -101,8 +101,9 @@ ambiguous local timestamps also produce API diagnostics.
 
 The API interprets datetime strings without offsets and serializes responses.
 Explicit RFC3339 offsets preserve absolute instants. The provider performs no
-zone conversion. Storage, recurrence and source weekdays retain UTC semantics;
-date-only values and durations retain their domain meaning.
+zone conversion. Work calendar intervals use `calendar_zone`. Primary shifts
+follow the saved `recurrence_zone`, which defaults to the request zone on
+creation. Date-only values and durations retain their domain meaning.
 
 For resources with local datetime input, private state stores server-confirmed
 instants and the original configured text. Computed `request_timezone` makes a

@@ -26,11 +26,11 @@ var outgoingSecretType = types.ObjectType{AttrTypes: outgoingSecretTypes}
 var outgoingKeyPattern = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]{0,63}$`)
 
 type outgoingWebhookModel struct {
-	id, team, purpose, name, etag, runtime, requestID types.String
-	enabled                                           types.Bool
-	request                                           types.Object
-	recipients, keys                                  types.List
-	secrets                                           types.Map
+	id, channelID, team, purpose, name, etag, runtime, requestID types.String
+	enabled                                                      types.Bool
+	request                                                      types.Object
+	recipients, keys                                             types.List
+	secrets                                                      types.Map
 }
 
 func (r *outgoingWebhookResource) readModel(ctx context.Context, from routingAttributeReader) (outgoingWebhookModel, diag.Diagnostics) {
@@ -39,7 +39,7 @@ func (r *outgoingWebhookResource) readModel(ctx context.Context, from routingAtt
 	for _, v := range []struct {
 		name   string
 		target any
-	}{{"id", &m.id}, {"purpose", &m.purpose}, {"display_name", &m.name}, {"enabled", &m.enabled}, {"etag", &m.etag}, {"runtime_status", &m.runtime}, {"request_id", &m.requestID}, {"request", &m.request}, {"recipient_fields", &m.recipients}, {"secrets", &m.secrets}, {"secret_keys", &m.keys}} {
+	}{{"id", &m.id}, {"channel_id", &m.channelID}, {"purpose", &m.purpose}, {"display_name", &m.name}, {"enabled", &m.enabled}, {"etag", &m.etag}, {"runtime_status", &m.runtime}, {"request_id", &m.requestID}, {"request", &m.request}, {"recipient_fields", &m.recipients}, {"secrets", &m.secrets}, {"secret_keys", &m.keys}} {
 		d.Append(from.GetAttribute(ctx, path.Root(v.name), v.target)...)
 	}
 	if r.team {
@@ -48,7 +48,7 @@ func (r *outgoingWebhookResource) readModel(ctx context.Context, from routingAtt
 	return m, d
 }
 func (r *outgoingWebhookResource) setModel(ctx context.Context, state *tfsdk.State, m outgoingWebhookModel) diag.Diagnostics {
-	values := map[string]attr.Value{"id": m.id, "purpose": m.purpose, "display_name": m.name, "enabled": m.enabled, "etag": m.etag, "runtime_status": m.runtime, "request_id": m.requestID, "request": m.request, "recipient_fields": m.recipients, "secrets": m.secrets, "secret_keys": m.keys}
+	values := map[string]attr.Value{"id": m.id, "channel_id": m.channelID, "purpose": m.purpose, "display_name": m.name, "enabled": m.enabled, "etag": m.etag, "runtime_status": m.runtime, "request_id": m.requestID, "request": m.request, "recipient_fields": m.recipients, "secrets": m.secrets, "secret_keys": m.keys}
 	if r.team {
 		values["team_id"] = m.team
 	}
@@ -213,6 +213,7 @@ func outgoingPairsState(pairs []client.OutgoingWebhookPair, old types.List) type
 func outgoingState(ctx context.Context, v client.OutgoingWebhook, m outgoingWebhookModel) (outgoingWebhookModel, diag.Diagnostics) {
 	var d diag.Diagnostics
 	m.id = types.StringValue(v.ID)
+	m.channelID = types.StringValue(v.ChannelID)
 	m.purpose = types.StringValue(v.Purpose)
 	m.name = types.StringValue(v.DisplayName)
 	m.enabled = types.BoolValue(v.Enabled)

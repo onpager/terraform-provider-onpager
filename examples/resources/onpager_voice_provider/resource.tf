@@ -14,6 +14,8 @@ resource "onpager_voice_provider" "example" {
     call_campaign_id         = "100001"
     verification_campaign_id = "100002"
     max_text_runes           = 500
+    requests_per_second      = 8
+    quota_group              = "b9de5964-a733-474c-aa4b-ccb764e25eb8"
   }
 
   secrets = {

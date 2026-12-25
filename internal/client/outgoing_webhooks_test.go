@@ -17,7 +17,7 @@ func webhookResponse(w http.ResponseWriter, id, team, tag string, enabled bool) 
 	if team != "" {
 		scope = fmt.Sprintf("%q", team)
 	}
-	fmt.Fprintf(w, `{"id":%q,"scope":{"team_id":%s},"purpose":"notification","display_name":"Passive","enabled":%t,"etag":%q,"request":{"method":"POST","endpoint":"https://passive.invalid/hook","body_format":"json","body_template":"{}","verify_ssl":true,"timeout_seconds":5,"auth":{"kind":"none"}},"recipient_fields":[],"secrets":[{"key":"token","has_value":true}],"runtime_status":"disabled"}`, id, scope, enabled, tag)
+	fmt.Fprintf(w, `{"id":%q,"channel_id":"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb","scope":{"team_id":%s},"purpose":"notification","display_name":"Passive","enabled":%t,"etag":%q,"request":{"method":"POST","endpoint":"https://passive.invalid/hook","body_format":"json","body_template":"{}","verify_ssl":true,"timeout_seconds":5,"auth":{"kind":"none"}},"recipient_fields":[],"secrets":[{"key":"token","has_value":true}],"runtime_status":"disabled"}`, id, scope, enabled, tag)
 }
 
 func TestOutgoingWebhookDirectLifecycle(t *testing.T) {
@@ -48,6 +48,9 @@ func TestOutgoingWebhookDirectLifecycle(t *testing.T) {
 					if step == 1 && string(b["request_id"]) != fmt.Sprintf("%q", iamRecipient) {
 						t.Error("missing create request UUID")
 					}
+					if b["channel_id"] != nil {
+						t.Error("read-only channel sent to Control")
+					}
 					if string(b["recipient_fields"]) != `[]` || !strings.Contains(string(b["secrets"]), `"action":"replace"`) {
 						t.Error("lost explicit empty/secret change")
 					}
@@ -58,7 +61,7 @@ func TestOutgoingWebhookDirectLifecycle(t *testing.T) {
 			if _, e := c.CreateOutgoingWebhook(t.Context(), team, iamRecipient, input); e != nil {
 				t.Fatal(e)
 			}
-			if _, e := c.GetOutgoingWebhook(t.Context(), team, iamID); e != nil {
+			if got, e := c.GetOutgoingWebhook(t.Context(), team, iamID); e != nil || got.ChannelID != "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb" {
 				t.Fatal(e)
 			}
 			if _, e := c.UpdateOutgoingWebhook(t.Context(), team, iamID, `"7"`, input); e != nil {
@@ -163,7 +166,7 @@ func TestOutgoingWebhookForeignUpdateDoesNotExposeForeignRevision(t *testing.T) 
 }
 
 func TestOutgoingWebhookIncompleteNestedMetadataIsAnError(t *testing.T) {
-	for _, mode := range []string{"secret_presence", "auth_kind", "pair_value", "recipient_required"} {
+	for _, mode := range []string{"channel_missing", "channel_malformed", "channel_same_as_webhook", "secret_presence", "auth_kind", "pair_value", "recipient_required"} {
 		t.Run(mode, func(t *testing.T) {
 			c := iamClient(t, func(w http.ResponseWriter, r *http.Request) {
 				recorder := httptest.NewRecorder()
@@ -172,6 +175,12 @@ func TestOutgoingWebhookIncompleteNestedMetadataIsAnError(t *testing.T) {
 				json.Unmarshal(recorder.Body.Bytes(), &body)
 				request := body["request"].(map[string]any)
 				switch mode {
+				case "channel_missing":
+					delete(body, "channel_id")
+				case "channel_malformed":
+					body["channel_id"] = "invalid"
+				case "channel_same_as_webhook":
+					body["channel_id"] = iamID
 				case "secret_presence":
 					body["secrets"] = []any{map[string]any{"key": "token"}}
 				case "auth_kind":

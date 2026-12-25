@@ -41,6 +41,8 @@ Or use the CLI:
 ## Lifecycle and concurrency
 
 This resource owns one tenant inhibition rule and its complete matcher set.
+`source_wait_seconds` gives the matching source up to 3600 seconds to arrive.
+Its default of zero evaluates the target without waiting.
 Create atomically saves content and enabled state, including `enabled = false`.
 Update replaces the complete definition with PUT using the saved rule revision
 as a strong numeric `If-Match`, then reads the exact UUID. Observed

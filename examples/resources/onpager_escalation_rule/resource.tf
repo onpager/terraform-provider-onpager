@@ -1,9 +1,12 @@
 resource "onpager_escalation_rule" "example" {
-  team_id    = var.team_id
-  name       = "Route production"
-  cel_source = "false"
-  chain_id   = var.chain_id
-  active     = true
+  team_id         = var.team_id
+  name            = "Route production"
+  cel_source      = "false"
+  chain_id        = var.chain_id
+  threshold_scope = "team"
+  min_count       = 3
+  distinct_label  = "instance"
+  active          = true
 }
 
 variable "team_id" {

@@ -5,46 +5,79 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"slices"
 )
 
+type IntegrationLinkRule struct {
+	Key         string   `json:"key"`
+	Title       string   `json:"title"`
+	TitleEN     string   `json:"title_en,omitempty"`
+	Fields      []string `json:"fields"`
+	Placement   string   `json:"placement"`
+	SuffixField string   `json:"suffix_field,omitempty"`
+}
+
+// Pointer slices distinguish an explicit empty replacement from omission.
+type IntegrationOptions struct {
+	PrometheusAutoResolve   *bool                  `json:"prometheus_auto_resolve,omitempty"`
+	HeartbeatTimeoutSeconds *int64                 `json:"heartbeat_timeout_seconds,omitempty"`
+	SentryClientSecret      *string                `json:"sentry_client_secret,omitempty"`
+	SentryTagKeys           *[]string              `json:"sentry_tag_keys,omitempty"`
+	ZabbixSeverityMap       *[]string              `json:"zabbix_severity_map,omitempty"`
+	LinkRules               *[]IntegrationLinkRule `json:"link_rules,omitempty"`
+}
+
 type IntegrationPolling struct {
-	Enabled         bool   `json:"enabled"`
-	BaseURL         string `json:"base_url"`
-	IntervalSeconds int64  `json:"interval_seconds"`
-	AuthKind        string `json:"auth_kind"`
-	Username        string `json:"username"`
-	HasSecret       bool   `json:"has_secret"`
+	Receivers            []string `json:"receivers"`
+	RespectRouteSchedule bool     `json:"respect_route_schedule"`
+	Enabled              bool     `json:"enabled"`
+	BaseURL              string   `json:"base_url"`
+	IntervalSeconds      int64    `json:"interval_seconds"`
+	AuthKind             string   `json:"auth_kind"`
+	Username             string   `json:"username"`
+	HasSecret            bool     `json:"has_secret"`
 }
 
 type IntegrationPollingInput struct {
-	Enabled         bool    `json:"enabled"`
-	BaseURL         string  `json:"base_url,omitempty"`
-	IntervalSeconds int64   `json:"interval_seconds,omitempty"`
-	AuthKind        string  `json:"auth_kind,omitempty"`
-	Username        string  `json:"username,omitempty"`
-	Password        *string `json:"password,omitempty"`
-	Token           *string `json:"token,omitempty"`
+	Receivers            *[]string `json:"receivers,omitempty"`
+	RespectRouteSchedule bool      `json:"respect_route_schedule,omitempty"`
+	Enabled              bool      `json:"enabled"`
+	BaseURL              string    `json:"base_url,omitempty"`
+	IntervalSeconds      int64     `json:"interval_seconds,omitempty"`
+	AuthKind             string    `json:"auth_kind,omitempty"`
+	Username             string    `json:"username,omitempty"`
+	Password             *string   `json:"password,omitempty"`
+	Token                *string   `json:"token,omitempty"`
 }
 
 type Integration struct {
-	ID          string              `json:"id"`
-	Name        string              `json:"name"`
-	SourceKind  string              `json:"source_kind"`
-	Enabled     bool                `json:"enabled"`
-	Revision    int64               `json:"revision"`
-	WebhookPath string              `json:"webhook_path"`
-	WebhookURL  string              `json:"webhook_url"`
-	Token       string              `json:"token,omitempty"`
-	Polling     *IntegrationPolling `json:"polling"`
+	PrometheusAutoResolve   *bool                 `json:"prometheus_auto_resolve"`
+	HeartbeatTimeoutSeconds *int64                `json:"heartbeat_timeout_seconds"`
+	SentrySecretSet         bool                  `json:"sentry_secret_set"`
+	SentryTagKeys           []string              `json:"sentry_tag_keys"`
+	ZabbixSeverityMap       []string              `json:"zabbix_severity_map"`
+	LinkRules               []IntegrationLinkRule `json:"link_rules"`
+	FormattedWebhookURL     string                `json:"formatted_webhook_url"`
+	ID                      string                `json:"id"`
+	Name                    string                `json:"name"`
+	SourceKind              string                `json:"source_kind"`
+	Enabled                 bool                  `json:"enabled"`
+	Revision                int64                 `json:"revision"`
+	WebhookPath             string                `json:"webhook_path"`
+	WebhookURL              string                `json:"webhook_url"`
+	Token                   string                `json:"token,omitempty"`
+	Polling                 *IntegrationPolling   `json:"polling"`
 }
 
 type IntegrationInput struct {
+	IntegrationOptions
 	Name       string                   `json:"name"`
 	SourceKind string                   `json:"source_kind"`
 	Polling    *IntegrationPollingInput `json:"polling,omitempty"`
 }
 
 type IntegrationPatch struct {
+	IntegrationOptions
 	Name    *string                  `json:"name,omitempty"`
 	Enabled *bool                    `json:"enabled,omitempty"`
 	Polling *IntegrationPollingInput `json:"polling,omitempty"`
@@ -57,18 +90,21 @@ type IntegrationReceipt struct {
 
 func integrationPath(id string) string { return "/v1/integrations/" + url.PathEscape(id) }
 
-func validIntegrationKind(kind string) bool {
-	switch kind {
-	case "alertmanager", "grafana_unified", "grafana_legacy", "generic_onpager_v1":
-		return true
-	default:
-		return false
-	}
+var IntegrationKinds = []string{
+	"alertmanager", "grafana_unified", "grafana_legacy", "generic_onpager_v1",
+	"prometheus", "uptime_kuma", "heartbeat", "pagerduty_v2", "sentry", "zabbix",
+	"grafana_oncall", "yandex_monium", "cloud_ru_advanced",
 }
 
 func validateIntegration(v Integration, expected string) error {
-	if !validResponseID(v.ID) || (expected != "" && v.ID != expected) || v.Name == "" || v.Revision < 1 || !validIntegrationKind(v.SourceKind) || v.WebhookPath == "" {
+	if !validResponseID(v.ID) || (expected != "" && v.ID != expected) || v.Name == "" || v.Revision < 1 || !slices.Contains(IntegrationKinds, v.SourceKind) || v.WebhookPath == "" || v.LinkRules == nil || len(v.LinkRules) > 32 {
 		return errors.New("OnPager returned an incomplete integration or unexpected identity")
+	}
+	if (v.SourceKind == "prometheus") != (v.PrometheusAutoResolve != nil) ||
+		(v.SourceKind == "heartbeat") != (v.HeartbeatTimeoutSeconds != nil) ||
+		v.HeartbeatTimeoutSeconds != nil && (*v.HeartbeatTimeoutSeconds < 1 || *v.HeartbeatTimeoutSeconds > 31536000) ||
+		v.SourceKind == "zabbix" && len(v.ZabbixSeverityMap) != 6 {
+		return errors.New("OnPager returned incomplete integration source settings")
 	}
 	if p := v.Polling; p != nil && (p.IntervalSeconds < 15 || p.IntervalSeconds > 3600 || (p.AuthKind != "none" && p.AuthKind != "basic" && p.AuthKind != "bearer")) {
 		return errors.New("OnPager returned invalid integration polling settings")
@@ -81,7 +117,13 @@ func (c *Client) CreateIntegration(ctx context.Context, input IntegrationInput) 
 	err := c.json(ctx, http.MethodPost, "/v1/integrations", input, &v, 0)
 	if err == nil {
 		err = validateIntegration(v, "")
-		if v.Token == "" {
+		if err == nil && v.SourceKind != input.SourceKind {
+			err = errors.New("OnPager returned an unexpected integration source")
+		}
+		if err == nil && v.SourceKind == "grafana_oncall" && v.FormattedWebhookURL == "" {
+			err = errors.New("OnPager omitted the one-time Grafana OnCall URL")
+		}
+		if err == nil && v.SourceKind != "sentry" && v.Token == "" {
 			err = errors.New("OnPager omitted the new integration's one-time token")
 		}
 	}

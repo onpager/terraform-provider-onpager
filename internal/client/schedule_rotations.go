@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math"
 	"net/http"
 	"net/url"
@@ -24,14 +25,54 @@ type PrimaryRotationRule struct {
 	EndsAt                  *string            `json:"ends_at"`
 	UserIDs                 []string           `json:"user_ids"`
 	Recurrence              ScheduleRecurrence `json:"recurrence"`
+	RecurrenceZone          string             `json:"recurrence_zone,omitempty"`
+	AdditionalHandoffTimes  []string           `json:"additional_handoff_times,omitempty"`
 	Weekdays                []string           `json:"weekdays"`
 	MaxShiftDurationSeconds *int64             `json:"max_shift_duration_seconds"`
 }
 
 type OverrideRotationRule struct {
-	StartsAt string `json:"starts_at"`
-	EndsAt   string `json:"ends_at"`
-	UserID   string `json:"user_id"`
+	Target   OverrideTarget `json:"target"`
+	StartsAt string         `json:"starts_at"`
+	EndsAt   string         `json:"ends_at"`
+	UserID   string         `json:"user_id"`
+}
+
+// UserID selects the original assignee. The substitute is on OverrideRotationRule.
+type OverrideTarget struct {
+	Kind              string `json:"kind"`
+	RotationID        string `json:"rotation_id,omitempty"`
+	RotationVersionID string `json:"rotation_version_id,omitempty"`
+	OccurrenceStart   string `json:"occurrence_start,omitempty"`
+	UserID            string `json:"user_id,omitempty"`
+}
+
+func (t *OverrideTarget) UnmarshalJSON(data []byte) error {
+	type target OverrideTarget
+	if err := json.Unmarshal(data, (*target)(t)); err != nil {
+		return err
+	}
+	fields := []string{"kind"}
+	switch t.Kind {
+	case "schedule":
+	case "rotation", "occurrence":
+		fields = append(fields, "rotation_id")
+		if !validResponseID(t.RotationID) {
+			return errors.New("invalid override target rotation")
+		}
+		if t.Kind == "occurrence" {
+			fields = append(fields, "rotation_version_id", "occurrence_start", "user_id")
+			if !validResponseID(t.RotationVersionID) || !validResponseID(t.UserID) {
+				return errors.New("invalid override target occurrence")
+			}
+			if _, err := rotationInstant(t.OccurrenceStart); err != nil {
+				return err
+			}
+		}
+	default:
+		return errors.New("invalid override target kind")
+	}
+	return rotationConfigurationFields(data, fields...)
 }
 
 // RotationReceipt carries the child's concurrency revision. AggregateRevision
@@ -78,14 +119,18 @@ func rotationConfigurationFields(data []byte, required ...string) error {
 	return nil
 }
 func (r *PrimaryRotationRule) UnmarshalJSON(data []byte) error {
-	if err := rotationConfigurationFields(data, "starts_at", "ends_at", "user_ids", "recurrence", "weekdays", "max_shift_duration_seconds"); err != nil {
+	type rule PrimaryRotationRule
+	if err := json.Unmarshal(data, (*rule)(r)); err != nil {
 		return err
 	}
-	type rule PrimaryRotationRule
-	return json.Unmarshal(data, (*rule)(r))
+	fields := []string{"starts_at", "ends_at", "user_ids", "recurrence", "recurrence_zone", "weekdays", "max_shift_duration_seconds"}
+	if r.AdditionalHandoffTimes != nil {
+		fields = append(fields, "additional_handoff_times")
+	}
+	return rotationConfigurationFields(data, fields...)
 }
 func (r *OverrideRotationRule) UnmarshalJSON(data []byte) error {
-	if err := rotationConfigurationFields(data, "starts_at", "ends_at", "user_id"); err != nil {
+	if err := rotationConfigurationFields(data, "starts_at", "ends_at", "user_id", "target"); err != nil {
 		return err
 	}
 	type rule OverrideRotationRule
@@ -107,6 +152,21 @@ func rotationInstant(raw string) (time.Time, error) {
 	return at, nil
 }
 func primaryRotationRuleValidate(rule PrimaryRotationRule) error {
+	if err := ValidateTimezone(rule.RecurrenceZone); err != nil {
+		return errors.New("OnPager returned an invalid rotation recurrence zone")
+	}
+	if clocks := rule.AdditionalHandoffTimes; clocks != nil {
+		if rule.Recurrence.Every != 1 || rule.Recurrence.Unit != "days" || len(clocks) == 0 || len(clocks) > 23 {
+			return errors.New("OnPager returned invalid additional handoff times")
+		}
+		seen := map[string]bool{}
+		for _, clock := range clocks {
+			if _, err := time.Parse(time.TimeOnly, clock); err != nil || len(clock) != len(time.TimeOnly) || seen[clock] {
+				return errors.New("OnPager returned an invalid or duplicate handoff time")
+			}
+			seen[clock] = true
+		}
+	}
 	start, err := rotationInstant(rule.StartsAt)
 	if err != nil {
 		return err
@@ -267,6 +327,47 @@ func (c *Client) mutateRotation(ctx context.Context, method, path, expectedID st
 	return out, err
 }
 func (c *Client) deleteRotation(ctx context.Context, schedule, kind, id string, revision int64) error {
-	_, err := c.mutateRotation(ctx, http.MethodDelete, rotationPath(schedule, kind, id)+"?mode=all", id, revision, nil)
-	return allowAbsent(err)
+	if revision < 1 {
+		return errors.New("refresh the rotation before retiring it to obtain its own revision")
+	}
+	path := rotationPath(schedule, kind, id)
+	var headers http.Header
+	raw, status, err := c.rawJSONRequestHeaders(ctx, http.MethodDelete, path+"/declaration", nil, fmt.Sprintf(`"%d"`, revision), &headers)
+	if err != nil && (ctx.Err() != nil || status != 0 && status != http.StatusOK) {
+		return allowAbsent(err)
+	}
+	if err == nil && status == http.StatusOK && validRotationRetirement(raw, headers, id, revision, "", "") {
+		return nil
+	}
+	// A lost receipt may follow a committed retirement. Only the exact detail
+	// route exposes the marker, even while the last primary shift is active.
+	// Never replay DELETE or use a newer revision to force a write through.
+	raw, status, err = c.rawJSONRequestHeaders(ctx, http.MethodGet, path, nil, "", &headers)
+	if err != nil {
+		return fmt.Errorf("could not confirm rotation retirement: %w", err)
+	}
+	if status != http.StatusOK || !validRotationRetirement(raw, headers, id, revision, schedule, kind) {
+		return errors.New("OnPager did not confirm retirement of this rotation declaration")
+	}
+	return nil
+}
+
+func validRotationRetirement(raw []byte, headers http.Header, id string, revision int64, schedule, kind string) bool {
+	var v struct {
+		ID                string `json:"id"`
+		ScheduleID        string `json:"schedule_id"`
+		Kind              string `json:"kind"`
+		Revision          int64  `json:"revision"`
+		AggregateRevision int64  `json:"aggregate_revision"`
+		Retired           bool   `json:"declaration_retired"`
+		StoppedFrom       string `json:"stopped_from"`
+	}
+	if json.Unmarshal(raw, &v) != nil || v.ID != id || !v.Retired || v.Revision < revision || v.AggregateRevision < 1 || headers.Get("ETag") != fmt.Sprintf(`"%d"`, v.Revision) {
+		return false
+	}
+	if schedule != "" && (v.ScheduleID != schedule || v.Kind != kind) {
+		return false
+	}
+	_, err := rotationInstant(v.StoppedFrom)
+	return err == nil
 }

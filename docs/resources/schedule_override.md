@@ -18,8 +18,9 @@ Manage one override declaration for a schedule, independently of parent settings
 resource "onpager_schedule_override" "example" {
   schedule_id = var.schedule_id
   user_id     = var.user_id
-  starts_at   = "2027-01-05T09:00:00"
-  ends_at     = "2027-01-05T17:00:00"
+  target      = { kind = "schedule" }
+  starts_at   = "2037-01-06T09:00:00"
+  ends_at     = "2037-01-06T17:00:00"
 }
 
 variable "schedule_id" {
@@ -41,6 +42,7 @@ variable "user_id" {
 - `ends_at` (String) Exclusive whole-second end in local `YYYY-MM-DDTHH:mm:ss` or explicit-offset RFC3339 form; zero-only fractional digits are accepted. Source and UTC years must be 0001 through 9999. Must follow `starts_at`. Primary rotations may omit this or use `null` for no end; overrides require a finite end. An empty string is invalid. Equivalent timestamp spellings retain the configured value across request-timezone response changes. Local input is sent unchanged and resolved by the backend in the provider request timezone; DST ambiguity or gaps return API diagnostics. Explicit offsets always identify absolute instants. Changing an explicit provider timezone plans an update for local input.
 - `schedule_id` (String) Owning schedule UUID. Changing it replaces this child declaration; parent settings and sibling rotations remain independent. Must be a nonzero canonical lowercase UUID.
 - `starts_at` (String) Recurrence anchor for a primary rotation, or inclusive start for an override. Use a whole-second local `YYYY-MM-DDTHH:mm:ss` or explicit-offset RFC3339 timestamp; zero-only fractional digits are accepted. Source and UTC years must be 0001 through 9999. Equivalent timestamp spellings retain the configured value across request-timezone response changes. Local input is sent unchanged and resolved by the backend in the provider request timezone; DST ambiguity or gaps return API diagnostics. Explicit offsets always identify absolute instants. Changing an explicit provider timezone plans an update for local input. Must precede `ends_at` when set.
+- `target` (Attributes) The exact scope of the override. Supply only the fields required for the selected kind. Omit unused selectors or set them to `null`. (see [below for nested schema](#nestedatt--target))
 - `user_id` (String) User UUID assigned for this one-off interval. The user must be an active member of the owning team; no membership is created implicitly. Must be a nonzero canonical lowercase UUID.
 
 ### Read-Only
@@ -48,6 +50,20 @@ variable "user_id" {
 - `id` (String) Stable nonzero canonical lowercase OnPager UUID.
 - `request_timezone` (String) Explicit provider request timezone last applied to local datetime inputs. Null when the provider timezone is omitted or all inputs have explicit offsets. Changing the explicit provider timezone plans an update for local inputs; refresh alone preserves saved instants. The backend interprets local clocks and reports DST ambiguity or nonexistent times.
 - `revision` (Number) This child rotation's revision, used in strong numeric `If-Match` for declaration replacement and retirement. Independent of parent settings, siblings, and aggregate revision. Stale writes report a conflict.
+
+<a id="nestedatt--target"></a>
+### Nested Schema for `target`
+
+Required:
+
+- `kind` (String) Use `schedule` to cover the entire schedule, `rotation` to cover one primary rotation's working periods, or `occurrence` to cover a specific assigned shift.
+
+Optional:
+
+- `occurrence_start` (String) Original whole-second shift start, as a local datetime or RFC3339 instant. Required for `occurrence` only. This can precede the override start.
+- `rotation_id` (String) Primary rotation UUID. Required for `rotation` and `occurrence` only.
+- `rotation_version_id` (String) UUID of the original primary version. Required for `occurrence` only.
+- `user_id` (String) UUID of the original assignee. Required for `occurrence` only. The top-level `user_id` identifies the substitute.
 
 ## Import
 
@@ -75,26 +91,41 @@ This resource owns one one-off schedule override. The user must be an active
 member of the owning team. Reference the membership's `user_id` so Terraform
 creates the membership first and retires the override before revoking it.
 
-Updates replace the entire planned interval and user, including past planned
-coverage, while retaining immutable rule versions and captured notification
-facts. Locks, authority and participant eligibility can block updates.
+Choose one `target` per override.
+
+| Kind | Other required target fields | Coverage |
+| --- | --- | --- |
+| `schedule` | None | The whole schedule, including gaps and concurrent targeted overrides |
+| `rotation` | `rotation_id` | Working parts of one primary rotation across handoffs |
+| `occurrence` | `rotation_id`, `rotation_version_id`, `occurrence_start`, `user_id` | One source shift for the original assignee |
+
+Use the top-level `user_id` for the substitute. For an occurrence, supply the
+original shift's identifiers and start directly. The provider does not search
+for matching shifts. Set `ends_at` within the shift because OnPager caps the
+interval at the source end. A stale selection can return a conflict.
+
+Updates replace the whole declaration. Both the original and replacement
+intervals must still be in the future. Moving a started override to a later
+date is rejected. Locks, authority and participant eligibility can block updates.
 
 Reads use the stable declaration API independently of request time. Writes use
-this override's own revision; parent settings and sibling revisions are
+this override's own revision. Parent settings and sibling revisions are
 independent. Conflicts require a new plan. A committed write followed by a
 failed read retains its known identity and revision. Before binding local
 timestamp inputs, the follow-up read must return the exact committed child
 revision. A concurrent edit reports a conflict and retains the committed
 receipt.
 
-Destroy retires the complete plan using `mode=all`, retaining its journal and
-historical references. Cleanup is supported under inactive owners. Failures
-retain state; confirmed absence of surviving coverage removes the resource from
-state. Other overrides and parent settings are managed separately.
+Destroy retires the declaration, ends active coverage at the next whole second
+and removes all later periods of this override. History and unrelated overrides
+remain intact. Cleanup works under inactive owners, even after the substitute
+leaves the team. If the retirement receipt is lost, the provider checks the
+exact override's retirement marker. A planning conflict, stale revision or
+unconfirmed outcome retains state.
 
 ## Timestamps and timezone
 
-`starts_at` and exclusive `ends_at` accept whole-second local
+`starts_at`, exclusive `ends_at` and `target.occurrence_start` accept whole-second local
 `YYYY-MM-DDTHH:mm:ss` strings or explicit-offset RFC3339 instants. Zero-only
 fractional digits are accepted. Input is sent unchanged. The API resolves local
 values in the provider request `timezone`, stores UTC, returns offset timestamps
@@ -107,7 +138,7 @@ persist in Terraform state.
 
 Changing an explicit provider `timezone` plans an update through computed
 `request_timezone` for local inputs. Apply reinterprets the same strings in the
-new zone; refresh preserves stored instants. Explicit-offset-only inputs do not
+new zone. Refresh preserves stored instants. Explicit-offset-only inputs do not
 require a write for a request-zone change. Omitted provider timezone follows the
 API actor's default without explicit zone tracking.
 
@@ -116,4 +147,5 @@ API actor's default without explicit zone tracking.
 Requires owning-team grants `schedule_overrides.create`,
 `schedule_overrides.read`, `schedule_overrides.update` and
 `schedule_overrides.delete`. Writes also require read authority for the
-follow-up read. Parent schedules and memberships require their separate grants.
+follow-up read. Writing a `rotation` or `occurrence` target also requires
+`schedule_rotations.read`. Parent schedules and memberships require their separate grants.

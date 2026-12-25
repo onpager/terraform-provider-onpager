@@ -42,6 +42,7 @@ page_title: "Glossary"
 | Schedule | On-call settings and references. Primary rotations and overrides are independent child resources. |
 | Primary rotation | A stable declaration of participants, recurrence and coverage; `effective_from` is separate from its recurrence anchor. |
 | Schedule override | A one-off replacement interval and participant. |
+| Production calendar year | Weekend pattern and manual date overrides for one country and year, separate from synchronized source dates. |
 | Work calendar | Recurring work intervals and production-calendar inheritance settings. |
 | Calendar entry | One independently managed exception to the work calendar. |
 | Handover | Schedule-change notification settings, managed separately from schedule/rotation declarations. |
@@ -55,7 +56,7 @@ page_title: "Glossary"
 | Enrichment dataset | Versioned string-map rows and dataset metadata. |
 | Enrichment rules | The complete ordered tenant rule snapshot referencing datasets. |
 | Revision / ETag | Resource-specific optimistic concurrency metadata. Numeric, slot-hash and body-version contracts are not interchangeable. |
-| Request timezone | The zone sent through `Onpager-Timezone`. The API interprets local datetime input; storage and recurrence semantics remain UTC. |
+| Request timezone | The zone sent through `Onpager-Timezone`. The API uses it to interpret local datetime input. Work calendars and primary rotations have their own saved zones. |
 
 Use the schema's exact argument names in configuration. Reference pages define
 each resource's scope, import identity, update constraints and destroy operation.

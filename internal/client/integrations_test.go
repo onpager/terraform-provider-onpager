@@ -19,7 +19,7 @@ func TestIntegrationUsesOwnRevisionAndPreservesOneTimeReceipt(t *testing.T) {
 			if r.Method != "POST" || r.URL.Path != "/v1/integrations" || r.Header.Get("If-Match") != "" {
 				t.Error("unexpected integration create")
 			}
-			io.WriteString(w, `{"id":"`+teamID+`","name":"Metrics","source_kind":"alertmanager","enabled":true,"revision":1,"webhook_path":"/v1/integrations/x/events","token":"one-time-fixture"}`)
+			io.WriteString(w, `{"id":"`+teamID+`","name":"Metrics","source_kind":"alertmanager","enabled":true,"revision":1,"link_rules":[],"webhook_path":"/v1/integrations/x/events","token":"one-time-fixture"}`)
 		case 2:
 			if r.Method != "PATCH" || r.Header.Get("If-Match") != `"1"` {
 				t.Error("integration PATCH must use its observed numeric revision")
@@ -73,5 +73,43 @@ func TestIntegrationRejectsWrongIdentityAndNeverRetriesConflict(t *testing.T) {
 	var apiErr *client.APIError
 	if !errors.As(err, &apiErr) || apiErr.StatusCode != 412 || calls != 2 {
 		t.Fatal("revision conflict swallowed or retried")
+	}
+}
+
+func TestIntegrationSourceContracts(t *testing.T) {
+	for _, kind := range []string{"alertmanager", "grafana_unified", "grafana_legacy", "generic_onpager_v1", "heartbeat", "zabbix", "prometheus", "grafana_oncall", "sentry", "uptime_kuma", "pagerduty_v2", "yandex_monium", "cloud_ru_advanced"} {
+		t.Run(kind, func(t *testing.T) {
+			c := fixtureClient(t, func(w http.ResponseWriter, r *http.Request) {
+				out := map[string]any{"id": teamID, "name": "Metrics", "source_kind": kind, "webhook_path": "/hook", "enabled": true, "revision": 1, "link_rules": []any{}}
+				if kind != "sentry" {
+					out["token"] = "fixture"
+				}
+				switch kind {
+				case "grafana_oncall":
+					out["formatted_webhook_url"] = "/fixture/"
+				case "zabbix":
+					out["zabbix_severity_map"] = []string{"info", "low", "warning", "high", "critical", "disaster"}
+				case "heartbeat":
+					out["heartbeat_timeout_seconds"] = 10
+				case "prometheus":
+					out["prometheus_auto_resolve"] = false
+				}
+				w.WriteHeader(201)
+				json.NewEncoder(w).Encode(out)
+			})
+			got, err := c.CreateIntegration(t.Context(), client.IntegrationInput{Name: "Metrics", SourceKind: kind})
+			if err != nil || got.SourceKind != kind {
+				t.Fatalf("invalid create receipt: %v", err)
+			}
+		})
+	}
+}
+
+func TestIntegrationRejectsMissingLinkRules(t *testing.T) {
+	c := fixtureClient(t, func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, `{"id":"`+teamID+`","name":"Metrics","source_kind":"alertmanager","enabled":true,"revision":1,"webhook_path":"/hook"}`)
+	})
+	if _, err := c.GetIntegration(t.Context(), teamID); err == nil {
+		t.Fatal("missing links must not become an empty declaration")
 	}
 }

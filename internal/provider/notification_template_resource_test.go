@@ -29,6 +29,12 @@ func TestNotificationTemplateImportsCurrentLanguageSpecificSlots(t *testing.T) {
 		id   string
 	}{
 		{"global bot EN", false, "alert_direct/telegram/en"},
+		{"global voice bundle", false, "alert_bundle/zvonok/ru"},
+		{"global bot bundle", false, "alert_bundle/discord/en"},
+		{"global change", false, "schedule_change/slack/en"},
+		{"team change", true, fTeam + "/schedule_change/telegram/ru"},
+		{"team reminder", true, fTeam + "/schedule_reminder/pachca/en"},
+		{"team summary", true, fTeam + "/schedule_summary/mattermost/ru"},
 		{"global voice RU", false, "responder_request/zvonok/ru"},
 		{"team voice EN", true, fTeam + "/alert_direct/zvonok/en"},
 	} {
@@ -66,9 +72,9 @@ func TestNotificationTemplateRejectsInvalidLanguageSpecificImports(t *testing.T)
 		}
 		var sr resource.SchemaResponse
 		r.Schema(t.Context(), resource.SchemaRequest{}, &sr)
-		ids := []string{"alert_direct/telegram", "alert_direct/telegram/", "alert_direct/telegram/EN", "alert_direct/telegram/fr", "responder_digest/telegram/en", "alert_channel/zvonok/en", "schedule_handover/zvonok/ru", "alert_direct/zvonok/en/extra"}
+		ids := []string{"alert_direct/telegram", "alert_direct/telegram/", "alert_direct/telegram/EN", "alert_direct/telegram/fr", "responder_digest/telegram/en", "alert_channel/zvonok/en", "schedule_handover/zvonok/ru", "schedule_summary/zvonok/en", "alert_direct/zvonok/en/extra"}
 		if team {
-			ids = append(ids, "incident_call/zvonok/en", "responder_feedback/zvonok/ru")
+			ids = append(ids, "alert_bundle/slack/en", "alert_bundle/zvonok/ru", "incident_call/zvonok/en", "responder_feedback/zvonok/ru")
 		}
 		for _, id := range ids {
 			resp := resource.ImportStateResponse{State: tfsdk.State{Schema: sr.Schema}}

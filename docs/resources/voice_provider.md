@@ -29,6 +29,8 @@ resource "onpager_voice_provider" "example" {
     call_campaign_id         = "100001"
     verification_campaign_id = "100002"
     max_text_runes           = 500
+    requests_per_second      = 8
+    quota_group              = "b9de5964-a733-474c-aa4b-ccb764e25eb8"
   }
 
   secrets = {
@@ -77,6 +79,8 @@ Optional:
 
 - `base_url` (String) Full HTTP(S) base URL of the Zvonok V1 phones API for this connection, up to 16384 bytes, without credentials, query or fragment. Omission, null or an empty string selects `https://zvonok.com/manager/cabapi_external/api/v1/phones`. Changing or clearing the address updates the connection in place and requires `voice_provider_credentials.replace`.
 - `max_text_runes` (Number) Maximum rendered Unicode rune count, from 1 through 500 inclusive. Defaults to `500`; explicit zero is invalid.
+- `quota_group` (String) Optional nonzero canonical lowercase UUID for channels in this tenant that share the same external quota. Omission, null or an empty string clears the group. Updated in place.
+- `requests_per_second` (Number) Maximum Zvonok API requests per second shared across calls, verification codes and status reads. Set 1 through 100. Omission or null selects 5. Updated in place.
 
 
 <a id="nestedatt--secrets"></a>
@@ -123,6 +127,14 @@ and a separate tellcode campaign for phone verification. Campaign identifiers
 are 1–128 UTF-8 bytes. The display name is limited to 200 UTF-8 bytes. None may
 contain control characters or surrounding whitespace. The rendered text limit
 defaults to 500 Unicode runes and must be from 1 through 500; zero is invalid.
+
+Set `configuration.requests_per_second` to the Zvonok API request limit
+for calls, verification codes and status lookups combined. The default is 5,
+with an allowed range of 1 through 100. If multiple channels share a quota,
+assign them the same tenant-local UUID in `configuration.quota_group`.
+Omitting the group or setting it to null or an empty string clears the group.
+After import, include any custom rate and group in the configuration to keep
+them on the next apply.
 
 Set `configuration.base_url` to the full phones API prefix reachable from the
 Voice service. Voice appends `/call/`, `/tellcode/` or `/call_by_id/` when

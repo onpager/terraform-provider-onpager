@@ -3,12 +3,12 @@
 page_title: "onpager_integration Resource - onpager"
 subcategory: "Integrations"
 description: |-
-  Manage an OnPager source integration, including optional Alertmanager polling.
+  Manage an OnPager source integration, including source settings, alert links and optional polling.
 ---
 
 # onpager_integration (Resource)
 
-Manage an OnPager source integration, including optional Alertmanager polling.
+Manage an OnPager source integration, including source settings, alert links and optional polling.
 
 ## Example Usage
 
@@ -16,6 +16,13 @@ Manage an OnPager source integration, including optional Alertmanager polling.
 resource "onpager_integration" "example" {
   name        = "Metrics"
   source_kind = "alertmanager"
+
+  polling = {
+    enabled                = false
+    base_url               = "https://alertmanager.example.test"
+    receivers              = ["oncall"]
+    respect_route_schedule = true
+  }
 }
 ```
 
@@ -25,20 +32,44 @@ resource "onpager_integration" "example" {
 ### Required
 
 - `name` (String) Nonempty integration name without leading or trailing whitespace.
-- `source_kind` (String) Source format: `alertmanager`, `grafana_unified`, `grafana_legacy`, or `generic_onpager_v1`. Changing it replaces the integration.
+- `source_kind` (String) Source format. Use `alertmanager`, `grafana_unified`, `grafana_legacy`, `generic_onpager_v1`, `prometheus`, `uptime_kuma`, `heartbeat`, `pagerduty_v2`, `sentry`, `zabbix`, `grafana_oncall`, `yandex_monium`, `cloud_ru_advanced`. Changing it replaces the integration.
 
 ### Optional
 
 - `enabled` (Boolean) Whether the integration accepts events and permits configured polling. Defaults to `true`. Disabled integrations remain in state.
-- `polling` (Attributes) Polling settings, accepted only for `alertmanager`. Omission or `null` disables polling while the server retains disabled settings. Enabling polling lets the backend contact `base_url`; the provider sends no immediate poll command. Secrets are stored in Terraform state and cannot be recovered on import. (see [below for nested schema](#nestedatt--polling))
+- `heartbeat_timeout_seconds` (Number) Required for heartbeat only. Maximum gap after the first pulse in seconds, including grace. Use 1 through 31536000.
+- `link_rules` (Attributes List) Up to 32 ordered alert links. Omission uses source defaults on creation and preserves current rules on update. An empty list disables links. (see [below for nested schema](#nestedatt--link_rules))
+- `polling` (Attributes) Polling settings, accepted only for `alertmanager` and `prometheus`. Omission or `null` disables polling while the server retains disabled settings. Enabling polling lets the backend contact `base_url`; the provider sends no immediate poll command. Secrets are stored in Terraform state and cannot be recovered on import. (see [below for nested schema](#nestedatt--polling))
+- `prometheus_auto_resolve` (Boolean) Prometheus/vmalert only. Resolve at the last advertised deadline unless renewed. Omit for the server default (true on creation) or to keep the current setting.
+- `sentry_client_secret` (String, Sensitive) Sentry only. Supply a client secret of 1–4096 bytes without surrounding whitespace, CR, LF or NUL. Omission preserves the server secret. Configured secrets persist in Terraform state and cannot be recovered on import.
+- `sentry_tag_keys` (List of String) Sentry only. Ordered list of up to 64 distinct SDK tag keys. Omission keeps the server selection. Use an empty list to clear it.
+- `zabbix_severity_map` (List of String) Zabbix only. Six severities in event order (0 through 5). Omission preserves the server mapping, initially `info`, `low`, `warning`, `high`, `critical`, `disaster`.
 
 ### Read-Only
 
+- `formatted_webhook_url` (String, Sensitive) One-time Grafana OnCall credential URL or relative path. Stored in state and unavailable after import.
 - `id` (String) Stable nonzero canonical lowercase OnPager UUID.
 - `revision` (Number) Integration settings revision used in strong numeric `If-Match` for updates and deletion. Stale revisions report a conflict; run a new plan before retrying.
-- `token` (String, Sensitive) One-time webhook credential returned on creation. Preserved across refresh and updates; unavailable after import. Stored in Terraform state even though normal display is hidden by the sensitive marking. Token rotation is not implemented.
+- `sentry_secret_set` (Boolean) Whether the server stores a Sentry client secret.
+- `token` (String, Sensitive) One-time webhook credential returned on creation except for Sentry, which uses a client secret. Preserved across refresh and updates; unavailable after import. Stored in Terraform state even though normal display is hidden by the sensitive marking. Token rotation is not implemented.
 - `webhook_path` (String) Ingress webhook path supplied by the server for this integration.
 - `webhook_url` (String) Ingress webhook URL supplied when the server configures its public base URL; otherwise `null`. Never derived from the Control endpoint.
+
+<a id="nestedatt--link_rules"></a>
+### Nested Schema for `link_rules`
+
+Required:
+
+- `fields` (List of String) One through eight source fields in resolution order.
+- `key` (String) Unique link identifier of up to 64 ASCII letters, digits, underscores or hyphens, beginning with a letter or digit.
+- `placement` (String) Link placement. Use `card`, `menu` or `hidden`.
+- `title` (String) Link title of 1–160 characters.
+
+Optional:
+
+- `suffix_field` (String) Field supplying an optional link suffix. Defaults to empty.
+- `title_en` (String) Optional English title of up to 160 characters. Defaults to empty.
+
 
 <a id="nestedatt--polling"></a>
 ### Nested Schema for `polling`
@@ -53,6 +84,8 @@ Optional:
 - `enabled` (Boolean) Whether the backend polls the configured endpoint. Defaults to `false`. Polling also requires the integration to be enabled.
 - `interval_seconds` (Number) Polling interval in whole seconds, from 15 through 3600. Defaults to 60; zero is invalid.
 - `password` (String, Sensitive) Basic authentication password, only for `basic`. Omission or `null` preserves a saved server secret; an empty string explicitly replaces it with an empty password. Configured values persist in Terraform state even though marked sensitive; the API never returns the secret.
+- `receivers` (List of String) Up to 32 unique Alertmanager receiver names of 1–255 bytes. Defaults to an empty list, which clears the filter.
+- `respect_route_schedule` (Boolean) Respect Alertmanager route schedules for the selected receivers. Requires at least one receiver. Defaults to false.
 - `token` (String, Sensitive) Bearer polling credential, only for `bearer`. Omission or `null` preserves a saved server secret. A replacement must be nonempty and contain no whitespace or control characters. Configured values persist in Terraform state even though marked sensitive; the API never returns the secret.
 - `username` (String) Basic authentication username. Defaults to an empty string; a nonblank username is required for `basic`. Must be empty for `none` or `bearer`.
 
@@ -63,7 +96,7 @@ Read-Only:
 ## Import
 
 Import using the integration UUID. Import cannot recover the one-time webhook
-token or saved polling credentials.
+token, Grafana OnCall URL, Sentry client secret or saved polling credentials.
 
 Use an `import` block:
 
@@ -83,8 +116,8 @@ terraform import onpager_integration.example aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa
 ## Lifecycle
 
 The API supplies the Ingress webhook path and any public URL; the provider does
-not derive Ingress from the Control endpoint. Only Alertmanager integrations
-support polling. Enabling polling schedules backend requests to the configured
+not derive Ingress from the Control endpoint. Alertmanager and Prometheus/vmalert support
+polling. Receiver filters and route schedules apply only to Alertmanager. Enabling polling schedules backend requests to the configured
 endpoint; Terraform operations do not execute polls or rotate tokens.
 
 Removing `polling` disables polling while the API retains its settings. An
@@ -103,8 +136,10 @@ unsupported. Only confirmed absence removes state during refresh.
 
 ## Secrets
 
-The webhook token is returned once on create and retained across refresh and
-updates. Import cannot recover it. Null polling secrets preserve saved
+Sentry uses a client secret instead of a generated token. It can be supplied
+at creation or later. Omitting the secret preserves the server credential.
+Other sources return a token once on create. Grafana OnCall also returns a
+formatted secret URL or path once. Both survive refresh and updates. Import cannot recover it. Null polling secrets preserve saved
 credentials; an explicit empty Basic password replaces it with an empty value.
 
 Webhook tokens, polling credentials and configuration persist in Terraform
@@ -115,4 +150,5 @@ Authenticated polling requires the backend credential keyring to be configured.
 
 Requires tenant grants `integrations.create`, `integrations.read`,
 `integrations.update`, `integrations.disable` when disabling, and
-`integrations.delete` for destroy.
+`integrations.delete` for destroy. Changing a Sentry client secret requires
+`integration_tokens.rotate` in addition to `integrations.update`.

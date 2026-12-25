@@ -18,18 +18,42 @@ variable "telegram_channel_id" {
   description = "UUID of an existing enabled, globally visible Telegram bot channel."
 }
 
+variable "notification_endpoint" {
+  type        = string
+  description = "HTTPS endpoint for the notification webhook. Keep credentials out of the URL."
+}
+
+resource "onpager_outgoing_webhook" "example" {
+  purpose      = "notification"
+  display_name = "Alert receiver"
+  enabled      = true
+
+  request = {
+    endpoint      = var.notification_endpoint
+    body_template = "{{ json .Notification }}"
+  }
+}
+
 locals {
+  webhook_contact_slot_id  = "214613fc-a8af-4e88-bf8b-777978f4393c"
   telegram_contact_slot_id = "787e409c-5bbf-420f-bf42-98d0daea3263"
 }
 
 resource "onpager_user_notification_defaults" "example" {
   enabled = true
-  contacts = [{
-    id                   = local.telegram_contact_slot_id
-    channel_id           = var.telegram_channel_id
-    display_name         = "Telegram"
-    require_verification = true
-  }]
+  contacts = [
+    {
+      id                   = local.telegram_contact_slot_id
+      channel_id           = var.telegram_channel_id
+      display_name         = "Telegram"
+      require_verification = true
+    },
+    {
+      id           = local.webhook_contact_slot_id
+      channel_id   = onpager_outgoing_webhook.example.channel_id
+      display_name = "Alert receiver"
+    },
+  ]
 
   policies = {
     default = {
@@ -42,6 +66,13 @@ resource "onpager_user_notification_defaults" "example" {
         { kind = "notify", contact_id = local.telegram_contact_slot_id },
         { kind = "wait", wait_seconds = 60 },
         { kind = "notify", contact_id = local.telegram_contact_slot_id },
+      ]
+    }
+    disaster = {
+      configured = true
+      steps = [
+        { kind = "notify", contact_id = local.telegram_contact_slot_id },
+        { kind = "notify", contact_id = local.webhook_contact_slot_id },
       ]
     }
   }
@@ -69,7 +100,7 @@ resource "onpager_user" "example" {
 
 - `contacts` (Attributes List) Complete list of contact slots. Use an empty list to configure no contacts. Each slot and delivery channel may appear once. (see [below for nested schema](#nestedatt--contacts))
 - `enabled` (Boolean) Whether OnPager applies the template to eligible users. Enabling a populated template also schedules updates to inherited sections for existing users. Disabling it preserves the template content and existing personal settings.
-- `policies` (Attributes) Both complete personal notification policy templates. Each policy is required and may be unconfigured or explicitly empty. (see [below for nested schema](#nestedatt--policies))
+- `policies` (Attributes) All three personal notification policy templates. Each policy is required and may be unconfigured or explicitly empty. (see [below for nested schema](#nestedatt--policies))
 
 ### Read-Only
 
@@ -81,7 +112,7 @@ resource "onpager_user" "example" {
 
 Required:
 
-- `channel_id` (String) Known enabled, globally available delivery-channel UUID. A webhook's channel UUID is distinct from its webhook UUID. Must be a nonzero canonical lowercase UUID.
+- `channel_id` (String) Known enabled, globally available delivery-channel UUID. For an enabled tenant notification webhook, use `onpager_outgoing_webhook.example.channel_id`. Personal webhook contacts use the definition's `id`. Must be a nonzero canonical lowercase UUID.
 - `display_name` (String) Contact label from 1 through 200 Unicode characters, without surrounding whitespace.
 - `id` (String) Stable slot UUID chosen for this template. Policy notify steps reference this ID. Must be a nonzero canonical lowercase UUID.
 
@@ -97,6 +128,7 @@ Optional:
 Required:
 
 - `default` (Attributes) Template for default-importance notifications. (see [below for nested schema](#nestedatt--policies--default))
+- `disaster` (Attributes) Template for disaster notifications. Supply configured = false with steps = [] to leave it unconfigured. (see [below for nested schema](#nestedatt--policies--disaster))
 - `important` (Attributes) Template for important notifications. (see [below for nested schema](#nestedatt--policies--important))
 
 <a id="nestedatt--policies--default"></a>
@@ -109,6 +141,28 @@ Required:
 
 <a id="nestedatt--policies--default--steps"></a>
 ### Nested Schema for `policies.default.steps`
+
+Required:
+
+- `kind` (String) Step kind, either `notify` or `wait`.
+
+Optional:
+
+- `contact_id` (String) UUID of a contact slot in this template. Required for notify. Omit or set to null for wait.
+- `wait_seconds` (Number) Wait duration in whole seconds, from 1 through 9223372036. Required for wait. Omit or set to null for notify.
+
+
+
+<a id="nestedatt--policies--disaster"></a>
+### Nested Schema for `policies.disaster`
+
+Required:
+
+- `configured` (Boolean) Whether eligible users inherit this policy. Set to false with an empty step list to skip this policy. Set to true with an empty step list to publish an explicitly empty policy.
+- `steps` (Attributes List) Complete ordered list of notification and wait steps. Use an empty list when configured is false. (see [below for nested schema](#nestedatt--policies--disaster--steps))
+
+<a id="nestedatt--policies--disaster--steps"></a>
+### Nested Schema for `policies.disaster.steps`
 
 Required:
 
@@ -174,7 +228,7 @@ With `configured = true`, an empty list explicitly initializes an empty policy.
 ## Import
 
 Use the literal ID `tenant`. Create reads the current template first. An
-enabled template, any contact slot, or either configured policy requires
+enabled template, any contact slot, or any configured policy requires
 explicit import, even when disabled or when a configured policy has zero steps.
 An empty, disabled template can be managed regardless of its current revision.
 
@@ -198,20 +252,23 @@ terraform import onpager_user_notification_defaults.example tenant
 Supply a template contact slot UUID as `template_contact_id` on a
 [user phone contact](user_phone_contact.md) or [user webhook contact](user_webhook_contact.md)
 to fill an employee's draft and preserve its personal policy references.
-For a webhook slot, the template uses the globally visible delivery channel UUID.
-Supply the channel UUID separately. Control 0.0.10 returns the definition UUID
-on the outgoing webhook resource and omits its delivery channel UUID. The
-personal resource uses the definition UUID directly.
+For a webhook slot, use `onpager_outgoing_webhook.example.channel_id` as
+`contacts[].channel_id`. Control returns this UUID with the webhook definition.
+The webhook must be enabled, tenant-wide and have `purpose = "notification"`.
+A [personal webhook contact](user_webhook_contact.md) takes
+`onpager_outgoing_webhook.example.id` as its `webhook_id`.
 
 ## Writes and destroy
 
 Apply sends the complete template to `/v1/settings/user-notification-defaults`.
+Configure `default`, `important` and `disaster` explicitly. After import, review
+all three policies before applying a replacement.
 The encoded request body is limited to 128 KiB. Control returns the saved
 template and its revision. The initial revision is
 zero. The revision records changes and supplies no write precondition.
 Concurrent writes take effect in commit order, including changes from the UI.
 
-Destroy publishes a disabled template with an empty contact list and both
+Destroy publishes a disabled template with an empty contact list and all three
 policies unconfigured with empty step lists. The tenant setting remains
 readable after reset. Previously initialized profiles and enrollment history
 survive. A failed reset or read retains the managed resource in Terraform state.
@@ -221,6 +278,8 @@ survive. A failed reset or read retains the managed resource in Terraform state.
 Import and refresh require `tenant_settings.read`. Initial apply also uses this
 grant for the ownership check. Writes and reset require `tenant_settings.update`.
 PATs and service accounts can use these tenant grants. The example also needs
+`outgoing_webhooks.create`, `outgoing_webhooks.read`, `outgoing_webhooks.update`
+and `outgoing_webhooks.disable` to manage the notification webhook,
 `users.create` and `users.read` to provision the user, and `users.deactivate`
 to destroy it. Personal restore, retry and code-based enrollment use the
 user's session.

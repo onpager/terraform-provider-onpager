@@ -37,6 +37,7 @@ type NotificationDefaultPolicy struct {
 type NotificationDefaultPolicies struct {
 	Default   NotificationDefaultPolicy `json:"default"`
 	Important NotificationDefaultPolicy `json:"important"`
+	Disaster  NotificationDefaultPolicy `json:"disaster"`
 }
 
 type UserNotificationDefaultsInput struct {
@@ -57,13 +58,14 @@ func EmptyUserNotificationDefaults() UserNotificationDefaultsInput {
 		Policies: NotificationDefaultPolicies{
 			Default:   NotificationDefaultPolicy{Steps: []NotificationDefaultStep{}},
 			Important: NotificationDefaultPolicy{Steps: []NotificationDefaultStep{}},
+			Disaster:  NotificationDefaultPolicy{Steps: []NotificationDefaultStep{}},
 		},
 	}
 }
 
 // IsEmpty describes ownership-relevant content independently of the observed revision.
 func (v UserNotificationDefaultsInput) IsEmpty() bool {
-	return !v.Enabled && len(v.Contacts) == 0 && !v.Policies.Default.Configured && !v.Policies.Important.Configured
+	return !v.Enabled && len(v.Contacts) == 0 && !v.Policies.Default.Configured && !v.Policies.Important.Configured && !v.Policies.Disaster.Configured
 }
 
 // ValidateUserNotificationDefaults checks the self-contained template. Control
@@ -89,6 +91,9 @@ func ValidateUserNotificationDefaults(v UserNotificationDefaultsInput) error {
 	}
 	if err := validateNotificationDefaultPolicy(v.Policies.Important, slots); err != nil {
 		return fmt.Errorf("policies.important: %w", err)
+	}
+	if err := validateNotificationDefaultPolicy(v.Policies.Disaster, slots); err != nil {
+		return fmt.Errorf("policies.disaster: %w", err)
 	}
 	return nil
 }
@@ -124,7 +129,8 @@ func completeNotificationDefaults(raw []byte) bool {
 		json.Unmarshal(raw, &shape) == nil &&
 		outgoingWebhookCompleteArray(shape.Contacts, "id", "channel_id", "display_name", "require_verification") &&
 		outgoingWebhookCompleteObject(shape.Policies["default"], "configured", "steps") &&
-		outgoingWebhookCompleteObject(shape.Policies["important"], "configured", "steps")
+		outgoingWebhookCompleteObject(shape.Policies["important"], "configured", "steps") &&
+		outgoingWebhookCompleteObject(shape.Policies["disaster"], "configured", "steps")
 }
 
 func (c *Client) userNotificationDefaultsRequest(ctx context.Context, input *UserNotificationDefaultsInput) (UserNotificationDefaults, error) {

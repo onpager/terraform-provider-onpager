@@ -73,12 +73,20 @@ resource %q "test" {
 }
 `, strings.Split(name, ".")[0], team, purpose, display)
 			}
-			var previousID, previousKey string
+			var previousID, previousKey, previousChannel string
 			check := func(replaced bool) resource.TestCheckFunc {
 				return func(state *terraform.State) error {
 					row := state.RootModule().Resources[name]
 					id, key := row.Primary.ID, row.Primary.Attributes["request_id"]
+					channel := row.Primary.Attributes["channel_id"]
+					if channel == "" || channel == id {
+						return fmt.Errorf("delivery channel missing or conflated with the definition")
+					}
 					if previousID != "" {
+						if replaced == (channel == previousChannel) {
+							return fmt.Errorf("channel identity changed inconsistently with replacement")
+						}
+
 						if replaced && (id == previousID || key == previousKey) {
 							return fmt.Errorf("replacement reused the old identity/idempotency key")
 						}
@@ -86,7 +94,7 @@ resource %q "test" {
 							return fmt.Errorf("ordinary update changed identity/idempotency key")
 						}
 					}
-					previousID, previousKey = id, key
+					previousID, previousKey, previousChannel = id, key, channel
 					return nil
 				}
 			}
@@ -144,6 +152,7 @@ type outgoingPlanningRecord struct {
 	revision int
 }
 type outgoingPlanningFixture struct {
+	mux     http.ServeMux
 	mu      sync.Mutex
 	keys    map[string]bool
 	records map[string]*outgoingPlanningRecord
@@ -159,7 +168,7 @@ func newOutgoingPlanningFixture(t *testing.T) *outgoingPlanningFixture {
 	t.Setenv("TF_ACC_TERRAFORM_PATH", terraformPath)
 	t.Setenv("TF_ACC_PROVIDER_NAMESPACE", "onpager")
 	fixture := &outgoingPlanningFixture{keys: map[string]bool{}, records: map[string]*outgoingPlanningRecord{}}
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	fixture.mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		fixture.mu.Lock()
 		defer fixture.mu.Unlock()
 		route := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
@@ -217,13 +226,14 @@ func newOutgoingPlanningFixture(t *testing.T) *outgoingPlanningFixture {
 			}
 			record.revision++
 		}
-		view := client.OutgoingWebhook{ID: id, Purpose: record.input.Purpose, DisplayName: record.input.DisplayName, Enabled: record.input.Enabled, ETag: fmt.Sprintf(`"%d"`, record.revision), Request: record.input.Request, RecipientFields: record.input.RecipientFields, Secrets: []client.OutgoingWebhookSecret{}, RuntimeStatus: "disabled"}
+		view := client.OutgoingWebhook{ID: id, ChannelID: strings.Replace(id, "-1111-", "-2222-", 1), Purpose: record.input.Purpose, DisplayName: record.input.DisplayName, Enabled: record.input.Enabled, ETag: fmt.Sprintf(`"%d"`, record.revision), Request: record.input.Request, RecipientFields: record.input.RecipientFields, Secrets: []client.OutgoingWebhookSecret{}, RuntimeStatus: "disabled"}
 		if owner != "" {
 			view.Scope.TeamID = &owner
 		}
 		w.Header().Set("ETag", view.ETag)
 		json.NewEncoder(w).Encode(view)
-	}))
+	})
+	server := httptest.NewServer(&fixture.mux)
 	t.Cleanup(server.Close)
 	fixture.header = fmt.Sprintf(`
 terraform {
@@ -237,4 +247,58 @@ provider "onpager" {
 }
 `, server.URL)
 	return fixture
+}
+
+func TestOutgoingWebhookChannelFeedsNotificationDefaults(t *testing.T) {
+	fixture := newOutgoingPlanningFixture(t)
+	const channelID = "00000001-2222-4111-8111-111111111111"
+	current := client.UserNotificationDefaults{UserNotificationDefaultsInput: client.EmptyUserNotificationDefaults()}
+	fixture.mux.HandleFunc("/v1/settings/user-notification-defaults", func(w http.ResponseWriter, r *http.Request) {
+		fixture.mu.Lock()
+		defer fixture.mu.Unlock()
+		switch r.Method {
+		case http.MethodGet:
+		case http.MethodPut:
+			var in client.UserNotificationDefaultsInput
+			if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+				t.Error(err)
+				w.WriteHeader(400)
+				return
+			}
+			if !in.IsEmpty() && (len(in.Contacts) != 1 || in.Contacts[0].ChannelID != channelID) {
+				t.Error("template must use the delivery channel UUID")
+				w.WriteHeader(422)
+				return
+			}
+			current.UserNotificationDefaultsInput = in
+			current.Revision++
+		default:
+			t.Error("unexpected notification defaults method", r.Method)
+			w.WriteHeader(405)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(current)
+	})
+	config := fixture.header + fmt.Sprintf(`
+resource "onpager_outgoing_webhook" "test" {
+  purpose = "notification"
+  display_name = "Alert receiver"
+  enabled = true
+  request = { endpoint = "https://receiver.invalid", body_template = "{}" }
+}
+resource "onpager_user_notification_defaults" "test" {
+  enabled = true
+  contacts = [{ id = %q, channel_id = onpager_outgoing_webhook.test.channel_id, display_name = "Webhook" }]
+  policies = {
+    default = { configured = false, steps = [] }
+    important = { configured = false, steps = [] }
+    disaster = { configured = true, steps = [{ kind = "notify", contact_id = %q }] }
+  }
+}
+`, fTeam, fTeam)
+	resource.UnitTest(t, resource.TestCase{ProtoV6ProviderFactories: routingAccFactories(), Steps: []resource.TestStep{
+		{Config: config, Check: resource.TestCheckResourceAttr(notificationDefaultsAddress, "contacts.0.channel_id", channelID)},
+		{Config: config, PlanOnly: true},
+		{Config: strings.Replace(config, "Alert receiver", "Renamed receiver", 1), Check: resource.TestCheckResourceAttr(notificationDefaultsAddress, "revision", "1")},
+	}})
 }

@@ -40,7 +40,7 @@ variable "operator_user_id" {
 
 variable "rotation_starts_at" {
   type        = string
-  description = "Fixed whole-second RFC3339 start and effective boundary for the initial rotation, for example 2027-01-04T00:00:00Z."
+  description = "Future whole-second RFC3339 start and effective boundary for the initial rotation, for example 2027-01-04T00:00:00Z."
 }
 
 variable "service_name" {

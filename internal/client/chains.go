@@ -12,6 +12,7 @@ import (
 type ChainStep struct {
 	Kind           string   `json:"kind"`
 	WaitSeconds    int64    `json:"wait_seconds,omitempty"`
+	TargetTeamID   *string  `json:"target_team_id,omitempty"`
 	TargetUserID   *string  `json:"target_user_id,omitempty"`
 	ScheduleID     *string  `json:"schedule_id,omitempty"`
 	WebhookID      *string  `json:"webhook_id,omitempty"`

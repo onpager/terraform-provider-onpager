@@ -54,6 +54,11 @@ func TestBotTerraformFiveMessengersDefaultsImportDriftAndSecrets(t *testing.T) {
 			sort.Strings(keys)
 			scope := map[string]string{"telegram": "bot_account", "pachca": "bot_account", "slack": "workspace", "mattermost": "team", "discord": "guild"}[in.Messenger]
 			records[id] = client.Bot{ID: id, Messenger: in.Messenger, BotSettings: in.BotSettings, AddressingScope: client.BotScope{Kind: scope, ID: in.AddressingScopeID}, SecretKeys: keys, Runtime: client.BotRuntime{State: "disabled"}}
+			if in.Messenger == "mattermost" {
+				v := records[id]
+				v.SlashURL = "https://control.invalid/bots/" + id + "/slash"
+				records[id] = v
+			}
 			w.WriteHeader(201)
 			json.NewEncoder(w).Encode(records[id])
 			return
@@ -122,7 +127,7 @@ provider "onpager" {
 		telegramID = s.RootModule().Resources["onpager_bot.telegram"].Primary.ID
 		return nil
 	}
-	steps := []resource.TestStep{{Config: config(""), Check: resource.ComposeTestCheckFunc(capture, resource.TestCheckResourceAttr("onpager_bot.telegram", "configuration.mode", "polling"), resource.TestCheckResourceAttr("onpager_bot.telegram", "configuration.allowed_updates.#", "3"), resource.TestCheckResourceAttr("onpager_bot.slack", "configuration.mode", ""), resource.TestCheckResourceAttr("onpager_bot.discord", "pacing.requests", "10"))}, {Config: config(""), PlanOnly: true}}
+	steps := []resource.TestStep{{Config: config(""), Check: resource.ComposeTestCheckFunc(capture, resource.TestCheckResourceAttr("onpager_bot.telegram", "configuration.mode", "polling"), resource.TestCheckResourceAttr("onpager_bot.telegram", "configuration.allowed_updates.#", "3"), resource.TestCheckResourceAttr("onpager_bot.slack", "configuration.mode", ""), resource.TestCheckResourceAttr("onpager_bot.discord", "pacing.requests", "10"), resource.TestCheckResourceAttrSet("onpager_bot.mattermost", "slash_url"), resource.TestCheckResourceAttr("onpager_bot.mattermost", "secret_keys.#", "3"), resource.TestCheckResourceAttr("onpager_bot.mattermost", "secrets.slash_secret.value", "tfacc-passive-synthetic-slash"))}, {Config: config(""), PlanOnly: true}}
 	for _, m := range []string{"telegram", "pachca", "slack", "mattermost", "discord"} {
 		steps = append(steps, resource.TestStep{ResourceName: "onpager_bot." + m, ImportState: true, ImportStateVerify: true, ImportStateVerifyIgnore: []string{"secrets"}})
 	}

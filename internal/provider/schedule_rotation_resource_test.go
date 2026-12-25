@@ -35,23 +35,39 @@ func declarationKind(primary bool) string {
 	}
 	return "override"
 }
+func testOverrideTarget(kind string, values ...string) types.Object {
+	fields := map[string]attr.Type{"kind": types.StringType}
+	attrs := map[string]attr.Value{"kind": types.StringValue(kind)}
+	for i, k := range []string{"rotation_id", "rotation_version_id", "user_id", "occurrence_start"} {
+		fields[k] = types.StringType
+		attrs[k] = types.StringNull()
+		if i < len(values) {
+			attrs[k] = types.StringValue(values[i])
+		}
+	}
+	return types.ObjectValueMust(fields, attrs)
+}
+
 func declarationValues(primary bool) map[string]attr.Value {
 	v := map[string]attr.Value{"id": types.StringValue(rotationID), "schedule_id": types.StringValue(scheduleID), "revision": types.Int64Value(7), "request_timezone": types.StringNull(), "starts_at": types.StringValue("2027-01-01T05:00:00+05:00"), "ends_at": types.StringValue("2027-01-02T05:00:00+05:00")}
 	if primary {
 		v["effective_from"] = types.StringValue("2027-01-01T17:00:00+05:00")
 		v["user_ids"] = types.ListValueMust(types.StringType, []attr.Value{types.StringValue(fTeam), types.StringValue(fService)})
 		v["recurrence"] = types.ObjectValueMust(recurrenceTypes, map[string]attr.Value{"every": types.Int64Value(1), "unit": types.StringValue("days")})
+		v["recurrence_zone"] = types.StringValue("UTC")
+		v["additional_handoff_times"] = types.SetNull(types.StringType)
 		v["weekdays"] = types.SetNull(types.StringType)
 		v["max_shift_duration_seconds"] = types.Int64Null()
 	} else {
+		v["target"] = testOverrideTarget("schedule")
 		v["user_id"] = types.StringValue(fTeam)
 	}
 	return v
 }
 func declarationJSON(primary bool) string {
-	config := fmt.Sprintf(`{"starts_at":"2027-01-01T00:00:00Z","ends_at":"2027-01-02T00:00:00Z","user_id":%q}`, fTeam)
+	config := fmt.Sprintf(`{"starts_at":"2027-01-01T00:00:00Z","ends_at":"2027-01-02T00:00:00Z","user_id":%q,"target":{"kind":"schedule"}}`, fTeam)
 	if primary {
-		config = fmt.Sprintf(`{"starts_at":"2027-01-01T00:00:00Z","ends_at":"2027-01-02T00:00:00Z","user_ids":[%q,%q],"recurrence":{"every":1,"unit":"days"},"weekdays":null,"max_shift_duration_seconds":null}`, fTeam, fService)
+		config = fmt.Sprintf(`{"starts_at":"2027-01-01T00:00:00Z","ends_at":"2027-01-02T00:00:00Z","user_ids":[%q,%q],"recurrence":{"every":1,"unit":"days"},"recurrence_zone":"UTC","weekdays":null,"max_shift_duration_seconds":null}`, fTeam, fService)
 	}
 	effective := "2027-01-01T00:00:00Z"
 	if primary {
@@ -269,7 +285,7 @@ func TestScheduleDeclarationUpdateUsesOwnRevisionAndSavesCommittedPlan(t *testin
 		}
 	}
 }
-func TestScheduleDeclarationDeleteUsesAllCoverageAndOwnCAS(t *testing.T) {
+func TestScheduleDeclarationDeleteRetiresDeclarationWithOwnCAS(t *testing.T) {
 	for _, primary := range []bool{true, false} {
 		for _, status := range []int{200, 204, 403, 412, 404} {
 			t.Run(fmt.Sprintf("%s/%d", declarationKind(primary), status), func(t *testing.T) {
@@ -277,12 +293,20 @@ func TestScheduleDeclarationDeleteUsesAllCoverageAndOwnCAS(t *testing.T) {
 				calls := 0
 				s := configuredResource(t, r, func(w http.ResponseWriter, req *http.Request) {
 					calls++
-					if req.Method != "DELETE" || req.URL.RequestURI() != "/v1/schedules/"+scheduleID+"/"+declarationKind(primary)+"-rotations/"+rotationID+"?mode=all" || req.Header.Get("If-Match") != `"7"` {
+					if status == 204 && calls == 2 {
+						if req.Method != "GET" || req.URL.RequestURI() != "/v1/schedules/"+scheduleID+"/"+declarationKind(primary)+"-rotations/"+rotationID {
+							t.Error("wrong confirmation request")
+						}
+						w.WriteHeader(403)
+						return
+					}
+					if req.Method != "DELETE" || req.URL.RequestURI() != "/v1/schedules/"+scheduleID+"/"+declarationKind(primary)+"-rotations/"+rotationID+"/declaration" || req.Header.Get("If-Match") != `"7"` {
 						t.Error("destroy touched wrong coverage or revision")
 					}
+					w.Header().Set("ETag", `"8"`)
 					w.WriteHeader(status)
 					if status == 200 {
-						fmt.Fprintf(w, `{"rotation_id":%q,"revision":8,"aggregate_revision":999}`, rotationID)
+						fmt.Fprintf(w, `{"id":%q,"revision":8,"aggregate_revision":999,"declaration_retired":true,"stopped_from":"2040-01-02T12:00:00Z"}`, rotationID)
 					} else if status != 204 {
 						io.WriteString(w, `{"error":{"code":"not_found"}}`)
 					}
@@ -293,7 +317,11 @@ func TestScheduleDeclarationDeleteUsesAllCoverageAndOwnCAS(t *testing.T) {
 				if (status == 204 || status == 403 || status == 412) != resp.Diagnostics.HasError() {
 					t.Fatal(resp.Diagnostics)
 				}
-				if calls != 1 || (resp.Diagnostics.HasError() && !resp.State.Raw.Equal(state.Raw)) {
+				wantCalls := 1
+				if status == 204 {
+					wantCalls = 2
+				}
+				if calls != wantCalls || (resp.Diagnostics.HasError() && !resp.State.Raw.Equal(state.Raw)) {
 					t.Fatal("failed retirement lost state or retried")
 				}
 			})
@@ -332,6 +360,17 @@ func TestScheduleDeclarationValidationBeforeWrites(t *testing.T) {
 		value   attr.Value
 		valid   bool
 	}{
+		{"invalid zone", true, "recurrence_zone", types.StringValue("Invalid/Zone"), false},
+		{"unknown zone", true, "recurrence_zone", types.StringUnknown(), true},
+		{"empty handoffs", true, "additional_handoff_times", types.SetValueMust(types.StringType, nil), false},
+		{"bad handoff", true, "additional_handoff_times", types.SetValueMust(types.StringType, []attr.Value{types.StringValue("25:10:00")}), false},
+		{"missing target", false, "target", types.ObjectNull(testOverrideTarget("schedule").AttributeTypes(t.Context())), false},
+		{"unexpected schedule selector", false, "target", testOverrideTarget("schedule", rotationID), false},
+		{"missing rotation selector", false, "target", testOverrideTarget("rotation"), false},
+		{"rotation selector", false, "target", testOverrideTarget("rotation", fOtherTeam), true},
+		{"incomplete occurrence", false, "target", testOverrideTarget("occurrence", fOtherTeam), false},
+		{"invalid occurrence", false, "target", testOverrideTarget("occurrence", fOtherTeam, fService, fTeam, "partial"), false},
+		{"occurrence selector", false, "target", testOverrideTarget("occurrence", fOtherTeam, fService, fTeam, "2027-01-01T00:00:00Z"), true},
 		{"year_zero", true, "effective_from", types.StringValue("0000-01-01T00:00:00Z"), false},
 		{"utc_year_underflow", true, "starts_at", types.StringValue("0001-01-01T00:00:00+05:00"), false},
 		{"utc_year_overflow", true, "effective_from", types.StringValue("9999-12-31T23:59:59-05:00"), false},
@@ -395,8 +434,10 @@ func TestScheduleDeclarationSuccessfulMutationsPreserveConfiguredValues(t *testi
 					body := declarationJSON(primary)
 					if primary {
 						body = strings.Replace(body, `"ends_at":"2027-01-02T00:00:00Z"`, `"ends_at":null`, 1)
-						body = strings.Replace(body, `"weekdays":null`, `"weekdays":["MO","FR"]`, 1)
+						body = strings.Replace(body, `"weekdays":null`, `"weekdays":["MO","FR"],"additional_handoff_times":["12:00:00","21:00:00"]`, 1)
 						body = strings.Replace(body, `"max_shift_duration_seconds":null`, `"max_shift_duration_seconds":3600`, 1)
+					} else {
+						body = strings.Replace(body, `"target":{"kind":"schedule"}`, testOccurrenceTargetJSON(), 1)
 					}
 					io.WriteString(w, body)
 					return
@@ -427,6 +468,15 @@ func TestScheduleDeclarationSuccessfulMutationsPreserveConfiguredValues(t *testi
 					if body["effective_from"] != "2027-01-01T17:00:00+05:00" {
 						t.Error("publication boundary conflated with recurrence anchor")
 					}
+					clocks, ok := config["additional_handoff_times"].([]any)
+					if config["recurrence_zone"] != "UTC" || !ok || len(clocks) != 2 || clocks[0] != "12:00:00" || clocks[1] != "21:00:00" {
+						t.Error("recurrence zone or additional daily handoffs changed")
+					}
+				} else {
+					target, ok := config["target"].(map[string]any)
+					if !ok || target["kind"] != "occurrence" || target["rotation_id"] != fOtherTeam || target["rotation_version_id"] != fService || target["user_id"] != fService || target["occurrence_start"] != "2027-01-01T05:00:00+05:00" || config["user_id"] != fTeam {
+						t.Error("source shift or substitute changed")
+					}
 				}
 				fmt.Fprintf(w, `{"rotation_id":%q,"revision":8,"aggregate_revision":1000}`, rotationID)
 			})
@@ -434,7 +484,10 @@ func TestScheduleDeclarationSuccessfulMutationsPreserveConfiguredValues(t *testi
 			if primary {
 				values["ends_at"] = types.StringNull()
 				values["weekdays"] = types.SetValueMust(types.StringType, []attr.Value{types.StringValue("FR"), types.StringValue("MO")})
+				values["additional_handoff_times"] = types.SetValueMust(types.StringType, []attr.Value{types.StringValue("21:00:00"), types.StringValue("12:00:00")})
 				values["max_shift_duration_seconds"] = types.Int64Value(3600)
+			} else {
+				values["target"] = testOverrideTarget("occurrence", fOtherTeam, fService, fService, "2027-01-01T05:00:00+05:00")
 			}
 			desired := valueState(t, s, values)
 			values["id"] = types.StringUnknown()
@@ -457,6 +510,39 @@ func TestScheduleDeclarationSuccessfulMutationsPreserveConfiguredValues(t *testi
 				t.Fatalf("round trip changed desired values: calls=%d diagnostics=%v", calls, update.Diagnostics)
 			}
 		})
+	}
+}
+
+func testOccurrenceTargetJSON() string {
+	return fmt.Sprintf(`"target":{"kind":"occurrence","rotation_id":%q,"rotation_version_id":%q,"user_id":%q,"occurrence_start":"2027-01-01T00:00:00Z"}`, fOtherTeam, fService, fService)
+}
+
+func TestScheduleOverrideReportsCappedEndAndRetainsCommittedIdentity(t *testing.T) {
+	r := declarationResource(false)
+	s := configuredResource(t, r, func(w http.ResponseWriter, req *http.Request) {
+		if req.Method == "GET" {
+			body := strings.Replace(declarationJSON(false), `"target":{"kind":"schedule"}`, testOccurrenceTargetJSON(), 1)
+			io.WriteString(w, strings.Replace(body, "2027-01-02T00:00:00Z", "2027-01-01T12:00:00Z", 1))
+			return
+		}
+		fmt.Fprintf(w, `{"rotation_id":%q,"revision":8,"aggregate_revision":1000}`, rotationID)
+	})
+	values := declarationValues(false)
+	values["target"] = testOverrideTarget("occurrence", fOtherTeam, fService, fService, "2027-01-01T05:00:00+05:00")
+	state := valueState(t, s, values)
+	plan := tfsdk.Plan{Schema: s, Raw: state.Raw}
+	create := resource.CreateResponse{State: tfsdk.State{Schema: s}}
+	r.Create(t.Context(), resource.CreateRequest{Plan: plan}, &create)
+	update := resource.UpdateResponse{State: state}
+	r.Update(t.Context(), resource.UpdateRequest{State: state, Plan: plan}, &update)
+	if !create.Diagnostics.HasError() || !update.Diagnostics.HasError() {
+		t.Fatal("capped occurrence end would cause an inconsistent Terraform result")
+	}
+	values["ends_at"] = types.StringValue("2027-01-01T12:00:00Z")
+	values["revision"] = types.Int64Value(8)
+	want := valueState(t, s, values)
+	if !create.State.Raw.Equal(want.Raw) || !update.State.Raw.Equal(want.Raw) {
+		t.Fatal("lost the committed override or its actual interval")
 	}
 }
 

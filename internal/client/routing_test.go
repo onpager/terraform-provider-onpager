@@ -100,7 +100,7 @@ func TestRoutingRulePublicationAndDirectRead(t *testing.T) {
 		if calls < 3 {
 			var b map[string]any
 			json.NewDecoder(r.Body).Decode(&b)
-			if b["active"] != false || b["chain_id"] != routingTarget || b["cel_source"] != "true" || b["name"] != "Passive" {
+			if b["active"] != false || b["chain_id"] != routingTarget || b["cel_source"] != "true" || b["name"] != "Passive" || b["allow_after_group_ack"] != true || b["min_count"] != float64(2) || b["threshold_scope"] != "group" {
 				t.Errorf("publication input %#v", b)
 			}
 		}
@@ -108,9 +108,9 @@ func TestRoutingRulePublicationAndDirectRead(t *testing.T) {
 			w.WriteHeader(204)
 			return
 		}
-		fmt.Fprintf(w, `{"rule_id":%q,"team_id":%q,"chain_id":%q,"name":"Passive","cel_source":"true","active":false,"revision":2}`, routingID, routingOwner, routingTarget)
+		fmt.Fprintf(w, `{"rule_id":%q,"team_id":%q,"chain_id":%q,"threshold_scope":"group","min_count":2,"allow_after_group_ack":true,"distinct_label":"","name":"Passive","cel_source":"true","active":false,"revision":2}`, routingID, routingOwner, routingTarget)
 	})
-	in := client.EscalationRuleInput{Name: "Passive", CELSource: "true", ChainID: routingTarget, Active: false}
+	in := client.EscalationRuleInput{Name: "Passive", CELSource: "true", ChainID: routingTarget, Active: false, ThresholdScope: "group", MinCount: 2, AllowAfterGroupAck: true}
 	a, e := c.CreateEscalationRule(t.Context(), routingOwner, in)
 	if e != nil || a.RuleID != routingID {
 		t.Fatalf("%#v %v", a, e)
@@ -120,7 +120,7 @@ func TestRoutingRulePublicationAndDirectRead(t *testing.T) {
 		t.Fatalf("%#v %v", a, e)
 	}
 	a, e = c.GetEscalationRule(t.Context(), routingOwner, routingID)
-	if e != nil || a.Revision != 2 {
+	if e != nil || a.Revision != 2 || !a.AllowAfterGroupAck || a.MinCount != 2 {
 		t.Fatalf("%#v %v", a, e)
 	}
 	if e = c.DisableEscalationRule(t.Context(), routingOwner, routingID); e != nil {
@@ -226,5 +226,20 @@ func TestRoutingRepeatedCleanupOnlyIgnoresConfirmedAbsence(t *testing.T) {
 				t.Fatalf("cleanup status %d: %v", status, e)
 			}
 		}
+	}
+}
+
+func TestRoutingRuleRequiresExplicitThresholdFields(t *testing.T) {
+	for _, missing := range []string{"allow_after_group_ack", "distinct_label", "active"} {
+		t.Run(missing, func(t *testing.T) {
+			c := fixtureClient(t, func(w http.ResponseWriter, r *http.Request) {
+				obj := map[string]any{"team_id": routingOwner, "chain_id": routingTarget, "rule_id": routingID, "revision": 2, "name": "Fixture", "cel_source": "false", "active": false, "threshold_scope": "group", "min_count": 1, "allow_after_group_ack": false, "distinct_label": ""}
+				delete(obj, missing)
+				json.NewEncoder(w).Encode(obj)
+			})
+			if _, err := c.GetEscalationRule(t.Context(), routingOwner, routingID); err == nil {
+				t.Errorf("accepted missing %s", missing)
+			}
+		})
 	}
 }

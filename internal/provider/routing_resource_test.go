@@ -21,7 +21,7 @@ func routingFilterValues(owner string) map[string]attr.Value {
 	return map[string]attr.Value{"id": types.StringValue(fTeam), owner: types.StringValue(fTeam), "cel_source": types.StringValue("true"), "active": types.BoolValue(true), "revision": types.Int64Value(1)}
 }
 func routingRuleValues() map[string]attr.Value {
-	return map[string]attr.Value{"id": types.StringValue(fService), "team_id": types.StringValue(fTeam), "name": types.StringValue("Passive"), "cel_source": types.StringValue("true"), "chain_id": types.StringValue(fOtherTeam), "active": types.BoolValue(true), "revision": types.Int64Value(1)}
+	return map[string]attr.Value{"id": types.StringValue(fService), "team_id": types.StringValue(fTeam), "name": types.StringValue("Passive"), "cel_source": types.StringValue("true"), "chain_id": types.StringValue(fOtherTeam), "threshold_scope": types.StringValue("team"), "min_count": types.Int64Value(10), "distinct_label": types.StringValue("host"), "allow_after_group_ack": types.BoolValue(false), "active": types.BoolValue(true), "revision": types.Int64Value(1)}
 }
 func routingBindingValues(owner string) map[string]attr.Value {
 	return map[string]attr.Value{"id": types.StringValue(fService), owner: types.StringValue(fTeam), "delivery_channel_id": types.StringValue(fOtherTeam), "target_id": types.StringValue(fTeam), "unavailable": types.BoolValue(false)}
@@ -34,7 +34,7 @@ func TestRoutingReadRetainsInactiveDefinitionsAndHTTPFailures(t *testing.T) {
 	}{
 		{onpager.NewTeamAlertFilterResource(), "team_id", "/v1/teams/" + fTeam + "/alert-filter", `{"target_kind":"team","target_id":"` + fTeam + `","revision":3,"cel_source":"false","active":false}`, routingFilterValues("team_id")},
 		{onpager.NewServiceAlertFilterResource(), "service_id", "/v1/services/" + fTeam + "/alert-filter", `{"target_kind":"service","target_id":"` + fTeam + `","revision":3,"cel_source":"false","active":false}`, routingFilterValues("service_id")},
-		{onpager.NewEscalationRuleResource(), "team_id", "/v1/teams/" + fTeam + "/escalation-rules/" + fService, `{"rule_id":"` + fService + `","team_id":"` + fTeam + `","revision":3,"cel_source":"false","active":false,"name":"Passive","chain_id":"` + fOtherTeam + `"}`, routingRuleValues()},
+		{onpager.NewEscalationRuleResource(), "team_id", "/v1/teams/" + fTeam + "/escalation-rules/" + fService, `{"rule_id":"` + fService + `","team_id":"` + fTeam + `","revision":3,"cel_source":"false","active":false,"name":"Passive","chain_id":"` + fOtherTeam + `","threshold_scope":"group","min_count":1,"allow_after_group_ack":true,"distinct_label":""}`, routingRuleValues()},
 	}
 	for i, tc := range cases {
 		for _, status := range []int{200, 403, 404, 500} {
@@ -280,10 +280,10 @@ func TestRoutingRuleCreateAndUpdatePublishInactiveAtomically(t *testing.T) {
 		if calls == 2 {
 			want += "/" + fService + "/revisions"
 		}
-		if q.Method != "POST" || q.URL.Path != want || string(b) != `{"name":"Passive","cel_source":"true","chain_id":"`+fOtherTeam+`","active":false}` {
+		if q.Method != "POST" || q.URL.Path != want || string(b) != `{"name":"Passive","cel_source":"true","chain_id":"`+fOtherTeam+`","active":false,"threshold_scope":"team","min_count":10,"distinct_label":"host","allow_after_group_ack":false}` {
 			t.Errorf("atomic publication: %s %s %s", q.Method, q.URL.Path, b)
 		}
-		fmt.Fprintf(w, `{"rule_id":%q,"team_id":%q,"name":"Passive","cel_source":"true","chain_id":%q,"active":false,"revision":%d}`, fService, fTeam, fOtherTeam, calls)
+		fmt.Fprintf(w, `{"rule_id":%q,"team_id":%q,"name":"Passive","cel_source":"true","chain_id":%q,"active":false,"threshold_scope":"team","min_count":10,"distinct_label":"host","allow_after_group_ack":false,"revision":%d}`, fService, fTeam, fOtherTeam, calls)
 	})
 	v := routingRuleValues()
 	v["active"] = types.BoolValue(false)

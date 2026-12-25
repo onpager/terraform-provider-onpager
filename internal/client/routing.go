@@ -70,10 +70,14 @@ func (c *Client) DisableAlertFilter(ctx context.Context, kind, id string) error 
 }
 
 type EscalationRuleInput struct {
-	Name      string `json:"name"`
-	CELSource string `json:"cel_source"`
-	ChainID   string `json:"chain_id"`
-	Active    bool   `json:"active"`
+	Name               string `json:"name"`
+	CELSource          string `json:"cel_source"`
+	ChainID            string `json:"chain_id"`
+	Active             bool   `json:"active"`
+	ThresholdScope     string `json:"threshold_scope"`
+	MinCount           int64  `json:"min_count"`
+	DistinctLabel      string `json:"distinct_label"`
+	AllowAfterGroupAck bool   `json:"allow_after_group_ack"`
 }
 type EscalationRule struct {
 	RuleID   string `json:"rule_id"`
@@ -92,42 +96,53 @@ func routingRulePath(team, id string) string {
 	return p
 }
 func ruleValidate(v EscalationRule, team, id string) error {
-	if !validResponseID(v.RuleID) || v.TeamID != team || (id != "" && v.RuleID != id) || !validResponseID(v.ChainID) || v.Revision < 1 || strings.TrimSpace(v.Name) == "" || strings.TrimSpace(v.CELSource) == "" {
+	if (v.ThresholdScope != "team" && v.ThresholdScope != "group") || (v.ThresholdScope == "team" && v.AllowAfterGroupAck) || v.MinCount < 1 || v.MinCount > 2147483647 || !validResponseID(v.RuleID) || v.TeamID != team || (id != "" && v.RuleID != id) || !validResponseID(v.ChainID) || v.Revision < 1 || strings.TrimSpace(v.Name) == "" || strings.TrimSpace(v.CELSource) == "" {
 		return errors.New("OnPager returned an incomplete escalation rule or unexpected identity")
 	}
 	return nil
 }
-func (c *Client) CreateEscalationRule(ctx context.Context, team string, in EscalationRuleInput) (EscalationRule, error) {
+
+// False and the empty label are meaningful settings. Require the complete
+// publication on every read so a malformed response cannot reset a threshold.
+func (c *Client) escalationRule(ctx context.Context, method, route, team, id string, input *EscalationRuleInput) (EscalationRule, error) {
 	var receipt struct {
 		EscalationRule
-		Active *bool `json:"active"`
+		Active             *bool   `json:"active"`
+		DistinctLabel      *string `json:"distinct_label"`
+		AllowAfterGroupAck *bool   `json:"allow_after_group_ack"`
 	}
-	e := c.json(ctx, http.MethodPost, routingRulePath(team, ""), in, &receipt, 0)
+	var body any
+	if input != nil {
+		body = input
+	}
+	err := c.json(ctx, method, route, body, &receipt, 0)
 	out := receipt.EscalationRule
-	out.ActivePresent = receipt.Active != nil
 	if receipt.Active != nil {
-		out.Active = *receipt.Active
+		out.Active, out.ActivePresent = *receipt.Active, true
 	}
-	if e == nil {
-		e = ruleValidate(out, team, "")
+	if receipt.DistinctLabel != nil {
+		out.DistinctLabel = *receipt.DistinctLabel
 	}
-	return out, e
+	if receipt.AllowAfterGroupAck != nil {
+		out.AllowAfterGroupAck = *receipt.AllowAfterGroupAck
+	}
+	if err == nil && (!out.ActivePresent || receipt.DistinctLabel == nil || receipt.AllowAfterGroupAck == nil) {
+		err = errors.New("OnPager omitted escalation rule settings")
+	}
+	if err == nil {
+		err = ruleValidate(out, team, id)
+	}
+	return out, err
+}
+
+func (c *Client) CreateEscalationRule(ctx context.Context, team string, in EscalationRuleInput) (EscalationRule, error) {
+	return c.escalationRule(ctx, http.MethodPost, routingRulePath(team, ""), team, "", &in)
 }
 func (c *Client) PublishEscalationRule(ctx context.Context, team, id string, in EscalationRuleInput) (EscalationRule, error) {
-	var out EscalationRule
-	e := c.json(ctx, http.MethodPost, routingRulePath(team, id)+"/revisions", in, &out, 0)
-	if e == nil {
-		e = ruleValidate(out, team, id)
-	}
-	return out, e
+	return c.escalationRule(ctx, http.MethodPost, routingRulePath(team, id)+"/revisions", team, id, &in)
 }
 func (c *Client) GetEscalationRule(ctx context.Context, team, id string) (EscalationRule, error) {
-	var out EscalationRule
-	e := c.json(ctx, http.MethodGet, routingRulePath(team, id), nil, &out, 0)
-	if e == nil {
-		e = ruleValidate(out, team, id)
-	}
-	return out, e
+	return c.escalationRule(ctx, http.MethodGet, routingRulePath(team, id), team, id, nil)
 }
 func (c *Client) DisableEscalationRule(ctx context.Context, team, id string) error {
 	return allowAbsent(c.json(ctx, http.MethodPost, routingRulePath(team, id)+"/disable", nil, nil, 0))

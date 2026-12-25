@@ -72,7 +72,7 @@ resource "onpager_schedule_handover" "main" {
 		{Config: config(true, true), Check: func(s *terraform.State) error {
 			team = s.RootModule().Resources["onpager_team.handover"].Primary.ID
 			schedule = s.RootModule().Resources["onpager_schedule.handover"].Primary.ID
-			v, err := c.CreateSchedule(context.Background(), team, prefix+"-sibling", nil)
+			v, err := c.CreateSchedule(context.Background(), team, prefix+"-sibling", nil, "")
 			if err != nil {
 				return err
 			}

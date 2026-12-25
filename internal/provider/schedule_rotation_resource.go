@@ -44,10 +44,19 @@ func (r *scheduleDeclarationResource) Schema(_ context.Context, _ resource.Schem
 		attrs["effective_from"] = schema.StringAttribute{Required: true, MarkdownDescription: "Explicit publication boundary for this complete declaration: a whole-second local `YYYY-MM-DDTHH:mm:ss` or explicit-offset RFC3339 timestamp; zero-only fractional digits are accepted. Source and UTC years must be 0001 through 9999. Independent of the `starts_at` recurrence anchor and never derived from the current time. Updates preserve the earlier plan, including gaps. Equivalent timestamp spellings retain the configured value across request-timezone response changes. Local input is sent unchanged and resolved by the backend in the provider request timezone; DST ambiguity or gaps return API diagnostics. Explicit offsets always identify absolute instants. Changing an explicit provider timezone plans an update for local input."}
 		attrs["user_ids"] = schema.ListAttribute{Required: true, ElementType: types.StringType, MarkdownDescription: "Nonempty ordered list of distinct nonzero canonical lowercase user UUIDs. List order defines rotation order and is preserved. Users must be active members of the owning team; no membership is created implicitly."}
 		attrs["recurrence"] = schema.SingleNestedAttribute{Required: true, MarkdownDescription: "Complete recurrence interval anchored at `starts_at`. Required; omission and `null` are invalid.", Attributes: map[string]schema.Attribute{"every": schema.Int64Attribute{Required: true, MarkdownDescription: "Recurrence multiplier from 1 through 2147483647; zero is invalid."}, "unit": schema.StringAttribute{Required: true, MarkdownDescription: "Recurrence unit: `hours`, `days`, `weeks`, or `months`.", Validators: []validator.String{enumRule{"hours", "days", "weeks", "months"}}}}}
-		attrs["weekdays"] = schema.SetAttribute{Optional: true, ElementType: types.StringType, MarkdownDescription: "Optional nonempty set of UTC weekdays: `MO`, `TU`, `WE`, `TH`, `FR`, `SA`, `SU`. Omission or `null` means unrestricted weekdays; an explicit empty set is invalid."}
+		attrs["recurrence_zone"] = schema.StringAttribute{Optional: true, Computed: true, PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()}, MarkdownDescription: "IANA time zone for the recurring shift clock. Omission or `null` uses the request zone on creation and keeps the saved zone on update. Changing the zone preserves the first instant and can change later shifts."}
+		attrs["additional_handoff_times"] = schema.SetAttribute{Optional: true, ElementType: types.StringType, MarkdownDescription: "One through 23 distinct additional daily starts in `HH:mm:ss` in the request zone at the anchor. Requires `every = 1` and `unit = \"days\"`. Exclude the clock already defined by `starts_at`. Omit or set to `null` for no additional starts. An empty set is invalid."}
+		attrs["weekdays"] = schema.SetAttribute{Optional: true, ElementType: types.StringType, MarkdownDescription: "Optional nonempty set of local start weekdays in the request zone at the anchor. Values are `MO`, `TU`, `WE`, `TH`, `FR`, `SA`, `SU`. Omission or `null` leaves the recurrence unfiltered. An explicit empty set is invalid."}
 		attrs["max_shift_duration_seconds"] = schema.Int64Attribute{Optional: true, MarkdownDescription: "Optional positive whole-second shift-duration limit. Omission or `null` leaves shifts unrestricted by this limit; zero and negative values are invalid."}
 	} else {
 		attrs["user_id"] = uuidAttribute("User UUID assigned for this one-off interval. The user must be an active member of the owning team; no membership is created implicitly.")
+		attrs["target"] = schema.SingleNestedAttribute{Required: true, MarkdownDescription: "The exact scope of the override. Supply only the fields required for the selected kind. Omit unused selectors or set them to `null`.", Attributes: map[string]schema.Attribute{
+			"kind":                schema.StringAttribute{Required: true, Validators: []validator.String{enumRule{"schedule", "rotation", "occurrence"}}, MarkdownDescription: "Use `schedule` to cover the entire schedule, `rotation` to cover one primary rotation's working periods, or `occurrence` to cover a specific assigned shift."},
+			"rotation_id":         schema.StringAttribute{Optional: true, Validators: []validator.String{stringRule{uuid: true}}, MarkdownDescription: "Primary rotation UUID. Required for `rotation` and `occurrence` only."},
+			"rotation_version_id": schema.StringAttribute{Optional: true, Validators: []validator.String{stringRule{uuid: true}}, MarkdownDescription: "UUID of the original primary version. Required for `occurrence` only."},
+			"occurrence_start":    schema.StringAttribute{Optional: true, MarkdownDescription: "Original whole-second shift start, as a local datetime or RFC3339 instant. Required for `occurrence` only. This can precede the override start."},
+			"user_id":             schema.StringAttribute{Optional: true, Validators: []validator.String{stringRule{uuid: true}}, MarkdownDescription: "UUID of the original assignee. Required for `occurrence` only. The top-level `user_id` identifies the substitute."},
+		}}
 	}
 	resp.Schema = schema.Schema{MarkdownDescription: "Manage one " + r.kind() + " declaration for a schedule, independently of parent settings and sibling declarations.", Attributes: attrs}
 }
@@ -82,7 +91,7 @@ func (r *scheduleDeclarationResource) Create(ctx context.Context, req resource.C
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	plan.RequestTimezone = temporalRequestTimezone(r.client.Timezone(), plan.StartsAt, plan.EndsAt, plan.EffectiveFrom)
+	plan.RequestTimezone = temporalRequestTimezone(r.client.Timezone(), plan.StartsAt, plan.EndsAt, plan.EffectiveFrom, plan.Target)
 	var receipt client.RotationReceipt
 	var err error
 	if r.primary {
@@ -102,6 +111,9 @@ func (r *scheduleDeclarationResource) Create(ctx context.Context, req resource.C
 	// a denied or malformed read must never orphan a committed new UUID.
 	var apiErr *client.APIError
 	if validID(receipt.RotationID) && !errors.As(err, &apiErr) {
+		if plan.RecurrenceZone.IsUnknown() {
+			plan.RecurrenceZone = types.StringNull()
+		}
 		plan.ID = types.StringValue(receipt.RotationID)
 		plan.Revision = types.Int64Null()
 		if receipt.Revision > 0 {
@@ -131,6 +143,7 @@ func (r *scheduleDeclarationResource) Create(ctx context.Context, req resource.C
 	if resp.Private != nil {
 		binding.store(ctx, resp.Private, &resp.Diagnostics)
 	}
+	plan.checkPublishedEnd(next, &resp.Diagnostics)
 }
 func (r *scheduleDeclarationResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
 	state := scheduleDeclarationLoad(ctx, req.State, r.primary, &resp.Diagnostics)
@@ -161,7 +174,7 @@ func (r *scheduleDeclarationResource) Update(ctx context.Context, req resource.U
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	plan.RequestTimezone = temporalRequestTimezone(r.client.Timezone(), plan.StartsAt, plan.EndsAt, plan.EffectiveFrom)
+	plan.RequestTimezone = temporalRequestTimezone(r.client.Timezone(), plan.StartsAt, plan.EndsAt, plan.EffectiveFrom, plan.Target)
 	var receipt client.RotationReceipt
 	var err error
 	if r.primary {
@@ -179,6 +192,9 @@ func (r *scheduleDeclarationResource) Update(ctx context.Context, req resource.U
 	}
 	var apiErr *client.APIError
 	if receipt.RotationID == state.ID.ValueString() && validID(receipt.RotationID) && !errors.As(err, &apiErr) {
+		if plan.RecurrenceZone.IsUnknown() {
+			plan.RecurrenceZone = state.RecurrenceZone
+		}
 		plan.ID = state.ID
 		plan.ScheduleID = state.ScheduleID
 		plan.Revision = types.Int64Null()
@@ -209,6 +225,7 @@ func (r *scheduleDeclarationResource) Update(ctx context.Context, req resource.U
 	if resp.Private != nil {
 		binding.store(ctx, resp.Private, &resp.Diagnostics)
 	}
+	plan.checkPublishedEnd(next, &resp.Diagnostics)
 }
 func (r *scheduleDeclarationResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
 	state := scheduleDeclarationLoad(ctx, req.State, r.primary, &resp.Diagnostics)
@@ -252,5 +269,5 @@ func (r *scheduleDeclarationResource) ModifyPlan(ctx context.Context, req resour
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	temporalPlanTimezone(ctx, req, resp, temporalRequestTimezone(r.client.Timezone(), m.StartsAt, m.EndsAt, m.EffectiveFrom), "revision")
+	temporalPlanTimezone(ctx, req, resp, temporalRequestTimezone(r.client.Timezone(), m.StartsAt, m.EndsAt, m.EffectiveFrom, m.Target), "revision")
 }
