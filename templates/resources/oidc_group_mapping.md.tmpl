@@ -20,6 +20,21 @@ description: |-
 
 {{ .SchemaMarkdown | trimspace }}
 
+## Idempotent creation
+
+Set `request_id` to a stable, fresh UUID to send `Idempotency-Key` on the
+create request. Omit it or use `null` to send no key. Terraform stores the
+value locally. Import cannot recover it. Changing only this argument leaves
+the remote object unchanged. Use a new UUID for every intentional creation,
+including replacement, even after the old object is retired.
+
+After a lost response, retry with the same principal, tenant, key, target
+and original creation arguments. A different payload can return HTTP 409.
+Control may replay the original receipt even after changes or deletion.
+The provider verifies the current object by UUID before accepting the
+receipt. If verification fails, inspect the object before retrying or
+importing it.
+
 ## Import
 
 Import using `group_uuid/mapping_uuid`. The `id` attribute contains only the

@@ -20,6 +20,7 @@ variable "initial_password" {
 }
 
 resource "onpager_user" "example" {
+  request_id   = var.create_request_id
   display_name = "Example user"
   login        = "example-user"
   email        = "example-user@example.invalid"
@@ -27,6 +28,12 @@ resource "onpager_user" "example" {
 
   initial_password                 = var.initial_password
   initial_password_change_required = true
+}
+
+variable "create_request_id" {
+  description = "Optional UUID for a single creation. Keep it stable on retry and change it for replacement."
+  type        = string
+  default     = null
 }
 ```
 
@@ -46,12 +53,25 @@ resource "onpager_user" "example" {
 - `email` (String) Human email. Omission or null means no email and clears a previously configured email; an empty or whitespace-only string also clears it. The backend trims and Unicode case-folds nonempty input; its observed value is email_normalized. Creation accepts identity text; metadata updates require a valid email address. The configured spelling is preserved until external drift. For import, configure the stored normalized spelling.
 - `initial_password` (String, Sensitive, [Write-only](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments)) Creation-only password, required when creating a user. Untrimmed UTF-8: at least 15 Unicode code points and at most 1024 bytes. Write-only: never stored in Terraform state or plan. May be omitted after creation and for import. Later changes are ignored; Terraform never reads, resets or reconciles the user's password.
 - `initial_password_change_required` (Boolean, [Write-only](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments)) Creation-only write-only password policy. Omission or null uses the API default true, requiring a password change at next sign-in. Explicit false keeps the initial password without that requirement. Not stored in state; later changes are ignored.
+- `request_id` (String) Optional nonzero canonical lowercase UUID for the create request's Idempotency-Key header. Omission or null sends no key. Use a fresh UUID for each intentional creation. For replacements, change or remove an existing key in the same plan. Stored locally, unavailable on import. Changing it alone updates only the local value for a future create. After a committed local user creation, any reuse returns HTTP 409. Verify and import the user after a lost response. The password cannot be recovered.
 
 ### Read-Only
 
 - `email_normalized` (String) Observed normalized human email, or an empty string when no email is stored. Used to detect external drift while preserving configured input spelling.
 - `id` (String) Stable nonzero canonical lowercase OnPager UUID.
 - `login_normalized` (String) Observed backend-normalized local login from the direct UUID read. OIDC-only users and protected bootstrap users cannot be managed by this resource.
+
+## Idempotent creation
+
+Set `request_id` to a stable, fresh UUID to send `Idempotency-Key` on the
+create request. Omit it or use `null` to send no key. Terraform stores the
+value locally. Import cannot recover it. Changing only this argument leaves
+the remote object unchanged. Use a new UUID for every intentional creation,
+including replacement, even after the old object is retired.
+
+Control consumes the key on successful creation. Reusing the key returns
+HTTP 409 even for identical input. If the response was lost, verify the
+user and import its UUID. Terraform cannot recover or reset the password.
 
 ## Import
 

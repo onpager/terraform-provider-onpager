@@ -2,7 +2,6 @@ package provider
 
 import (
 	"context"
-	"strings"
 
 	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
@@ -32,6 +31,7 @@ type integrationModel struct {
 }
 
 type integrationPollingModel struct {
+	CredentialVersion    types.Int64  `tfsdk:"credential_version"`
 	Receivers            types.List   `tfsdk:"receivers"`
 	RespectRouteSchedule types.Bool   `tfsdk:"respect_route_schedule"`
 	Enabled              types.Bool   `tfsdk:"enabled"`
@@ -47,7 +47,7 @@ type integrationPollingModel struct {
 var integrationPollingTypes = map[string]attr.Type{
 	"enabled": types.BoolType, "base_url": types.StringType, "interval_seconds": types.Int64Type,
 	"auth_kind": types.StringType, "username": types.StringType, "password": types.StringType,
-	"token": types.StringType, "has_secret": types.BoolType,
+	"token": types.StringType, "has_secret": types.BoolType, "credential_version": types.Int64Type,
 	"receivers": types.ListType{ElemType: types.StringType}, "respect_route_schedule": types.BoolType,
 }
 
@@ -81,7 +81,7 @@ func integrationPollingEqual(a, b types.Object) bool {
 		return a.Equal(b)
 	}
 	aa, bb := a.Attributes(), b.Attributes()
-	for _, key := range []string{"enabled", "base_url", "interval_seconds", "auth_kind", "username", "password", "token", "receivers", "respect_route_schedule"} {
+	for _, key := range []string{"enabled", "base_url", "interval_seconds", "auth_kind", "username", "password", "token", "credential_version", "receivers", "respect_route_schedule"} {
 		if !aa[key].Equal(bb[key]) {
 			return false
 		}
@@ -156,10 +156,11 @@ func integrationState(ctx context.Context, v client.Integration, prior integrati
 	}
 	p := v.Polling
 	row := integrationPollingModel{Receivers: integrationStrings(p.Receivers), RespectRouteSchedule: types.BoolValue(p.RespectRouteSchedule), Enabled: types.BoolValue(p.Enabled), BaseURL: types.StringValue(p.BaseURL), IntervalSeconds: types.Int64Value(p.IntervalSeconds), AuthKind: types.StringValue(p.AuthKind), Username: types.StringValue(p.Username), Password: types.StringNull(), Token: types.StringNull(), HasSecret: types.BoolValue(p.HasSecret)}
-	if !old.BaseURL.IsNull() && !old.BaseURL.IsUnknown() && strings.TrimRight(old.BaseURL.ValueString(), "/") == p.BaseURL {
+	if !old.BaseURL.IsNull() && !old.BaseURL.IsUnknown() && canonicalPollingURL(old.BaseURL.ValueString()) == p.BaseURL {
 		row.BaseURL = old.BaseURL
 	}
-	if p.HasSecret && old.AuthKind.ValueString() == p.AuthKind {
+	if p.HasSecret && old.AuthKind.ValueString() == p.AuthKind && samePollingOrigin(old.BaseURL.ValueString(), p.BaseURL) {
+		row.CredentialVersion = old.CredentialVersion
 		if p.AuthKind == "basic" {
 			row.Password = old.Password
 		} else if p.AuthKind == "bearer" {

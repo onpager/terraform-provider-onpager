@@ -74,7 +74,7 @@ func TestLocalUserInitialPasswordValidationPreservesBytesAndCountsRunes(t *testi
 }
 
 func localUserValues() map[string]attr.Value {
-	return map[string]attr.Value{
+	return map[string]attr.Value{"request_id": types.StringNull(),
 		"id": types.StringValue(fTeam), "display_name": types.StringValue("Example user"),
 		"login": types.StringValue("Example"), "login_normalized": types.StringValue("example"),
 		"email": types.StringValue("User@Example.TEST"), "email_normalized": types.StringValue("user@example.test"),

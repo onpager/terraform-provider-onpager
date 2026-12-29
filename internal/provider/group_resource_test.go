@@ -18,10 +18,10 @@ import (
 )
 
 func groupValues() map[string]attr.Value {
-	return map[string]attr.Value{"id": types.StringValue(fTeam), "key": types.StringValue("ops"), "name": types.StringValue("Operations"), "description": types.StringValue("Before"), "revision": types.Int64Value(7)}
+	return map[string]attr.Value{"request_id": types.StringNull(), "id": types.StringValue(fTeam), "key": types.StringValue("ops"), "name": types.StringValue("Operations"), "description": types.StringValue("Before"), "revision": types.Int64Value(7)}
 }
 func groupMappingValues() map[string]attr.Value {
-	return map[string]attr.Value{"id": types.StringValue(fService), "group_id": types.StringValue(fTeam), "provider_slug": types.StringValue("primary"), "issuer": types.StringValue("https://idp.test"), "client_id": types.StringValue("onpager"), "external_key": types.StringValue(" Ops "), "revision": types.Int64Value(3)}
+	return map[string]attr.Value{"request_id": types.StringNull(), "id": types.StringValue(fService), "group_id": types.StringValue(fTeam), "provider_slug": types.StringValue("primary"), "issuer": types.StringValue("https://idp.test"), "client_id": types.StringValue("onpager"), "external_key": types.StringValue(" Ops "), "revision": types.Int64Value(3)}
 }
 func groupMembershipValues() map[string]attr.Value {
 	return map[string]attr.Value{"id": types.StringValue(fTeam + "/" + fService), "group_id": types.StringValue(fTeam), "user_id": types.StringValue(fService)}

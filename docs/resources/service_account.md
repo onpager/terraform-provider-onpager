@@ -14,10 +14,17 @@ Manage a native OnPager service account, its management owner and active state.
 
 ```terraform
 resource "onpager_service_account" "example" {
+  request_id   = var.create_request_id
   display_name = "Configuration automation"
   active       = true
   # Omitted owner_team_id selects tenant-level management.
   # No roles or tokens are created by this resource.
+}
+
+variable "create_request_id" {
+  description = "Optional UUID for a single creation. Keep it stable on retry and change it for replacement."
+  type        = string
+  default     = null
 }
 ```
 
@@ -32,10 +39,26 @@ resource "onpager_service_account" "example" {
 
 - `active` (Boolean) Whether the account is active. Defaults to `true`. Disabling revokes every account key. Reactivation requires an active owner team and never revives revoked keys. Refresh/import preserve inactive accounts without mutations.
 - `owner_team_id` (String) Management owner team UUID. Omission or `null` means tenant-level management and clears any prior owner. Must be a nonzero canonical lowercase UUID when set. Updates require `service_accounts.update` in both old and new areas. Ownership does not grant business access or limit the account's roles.
+- `request_id` (String) Optional nonzero canonical lowercase UUID for the create request's Idempotency-Key header. Omission or null sends no key. Use a fresh UUID for each intentional creation. For replacements, change or remove an existing key in the same plan. Stored locally, unavailable on import. Changing it alone updates only the local value for a future create. Repeat the same creation with the same principal, key and payload to recover a lost receipt. The provider verifies the current object before adopting it. A different payload returns HTTP 409.
 
 ### Read-Only
 
 - `id` (String) Stable nonzero canonical lowercase OnPager UUID.
+
+## Idempotent creation
+
+Set `request_id` to a stable, fresh UUID to send `Idempotency-Key` on the
+create request. Omit it or use `null` to send no key. Terraform stores the
+value locally. Import cannot recover it. Changing only this argument leaves
+the remote object unchanged. Use a new UUID for every intentional creation,
+including replacement, even after the old object is retired.
+
+After a lost response, retry with the same principal, tenant, key, target
+and original creation arguments. A different payload can return HTTP 409.
+Control may replay the original receipt even after changes or deletion.
+The provider verifies the current object by UUID before accepting the
+receipt. If verification fails, inspect the object before retrying or
+importing it.
 
 ## Import
 

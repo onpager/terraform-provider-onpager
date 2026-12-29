@@ -15,6 +15,7 @@ import (
 
 // ServiceAccountInput always sends owner_team_id: null clears management ownership.
 type ServiceAccountInput struct {
+	RequestID   string  `json:"-"`
 	DisplayName string  `json:"display_name"`
 	OwnerTeamID *string `json:"owner_team_id"`
 }
@@ -84,7 +85,10 @@ func (c *Client) iamJSON(ctx context.Context, method, route string, input, outpu
 		}
 		body = bytes.NewReader(data)
 	}
-	headers := make(http.Header)
+	headers, err := directoryHeaders(method, input)
+	if err != nil {
+		return "", err
+	}
 	if revision > 0 {
 		headers.Set("If-Match", fmt.Sprintf(`"%d"`, revision))
 	}

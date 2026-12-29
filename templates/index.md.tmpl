@@ -22,6 +22,11 @@ bind Zvonok.com numbers and [user webhook contacts](resources/user_webhook_conta
 bind recipients on tenant or team notification webhooks. These resources can
 complete the personal methods referenced by notification policies.
 
+[Correlation rules](resources/correlation_rule.md) match alerts and optionally
+group them within a fixed or sliding window.
+[Notification bundling](resources/notification_bundling_settings.md) controls
+how OnPager combines bot messages and voice calls during bursts.
+
 Tenant routing settings manage the default unmatched-alert recipient. Team
 responder policies publish exact-importance fanout or chain snapshots; responder
 guard policies manage explicit pending-request limits. Configuration does not
@@ -45,6 +50,8 @@ certificates; requests have a 30-second timeout.
 Optional `timezone` sends `Onpager-Timezone` for either token type. The API
 interprets local datetime input and formats timestamps; explicit offsets retain
 absolute instants. An omitted timezone leaves the API actor's default unchanged.
+Use [time settings](resources/time_settings.md) to manage the tenant's stored
+default time zone.
 
 {{ .SchemaMarkdown | trimspace }}
 

@@ -16,7 +16,7 @@ import (
 )
 
 func iamAccountValues() map[string]attr.Value {
-	return map[string]attr.Value{"id": types.StringValue(fTeam), "display_name": types.StringValue("Automation"), "owner_team_id": types.StringNull(), "active": types.BoolValue(true)}
+	return map[string]attr.Value{"request_id": types.StringNull(), "id": types.StringValue(fTeam), "display_name": types.StringValue("Automation"), "owner_team_id": types.StringNull(), "active": types.BoolValue(true)}
 }
 func iamRoleValues() map[string]attr.Value {
 	return map[string]attr.Value{"id": types.StringValue(fTeam), "key": types.StringValue("automation"), "name": types.StringValue("Automation"), "description": types.StringValue(""), "scope_type": types.StringValue("tenant"), "permission_keys": types.SetValueMust(types.StringType, []attr.Value{types.StringValue("teams.read")}), "revision": types.Int64Value(7)}

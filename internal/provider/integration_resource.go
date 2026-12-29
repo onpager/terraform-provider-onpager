@@ -52,14 +52,15 @@ func (*integrationResource) Schema(_ context.Context, _ resource.SchemaRequest, 
 		"token":        schema.StringAttribute{Computed: true, Sensitive: true, MarkdownDescription: "One-time webhook credential returned on creation except for Sentry, which uses a client secret. Preserved across refresh and updates; unavailable after import. Stored in Terraform state even though normal display is hidden by the sensitive marking. Token rotation is not implemented.", PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()}},
 		"polling": schema.SingleNestedAttribute{Optional: true, MarkdownDescription: "Polling settings, accepted only for `alertmanager` and `prometheus`. Omission or `null` disables polling while the server retains disabled settings. Enabling polling lets the backend contact `base_url`; the provider sends no immediate poll command. Secrets are stored in Terraform state and cannot be recovered on import.", Attributes: map[string]schema.Attribute{
 			"enabled":                schema.BoolAttribute{Optional: true, Computed: true, Default: booldefault.StaticBool(false), MarkdownDescription: "Whether the backend polls the configured endpoint. Defaults to `false`. Polling also requires the integration to be enabled."},
-			"base_url":               schema.StringAttribute{Required: true, MarkdownDescription: "Explicit nonempty HTTP(S) base URL, required even when polling is disabled. Must have a host and no user information, query, fragment, encoded path, backslashes, or dot path segments. Trailing slashes are accepted."},
+			"base_url":               schema.StringAttribute{Required: true, MarkdownDescription: "Explicit nonempty HTTP(S) base URL, required even when polling is disabled. Must have a host and no user information, query, fragment, encoded path, backslashes, or dot path segments. Trailing slashes are accepted. Omit the alerts API suffix (`/api/v2/alerts` for Alertmanager or `/api/v1/alerts` for Prometheus and vmalert)."},
 			"interval_seconds":       schema.Int64Attribute{Optional: true, Computed: true, Default: int64default.StaticInt64(60), MarkdownDescription: "Polling interval in whole seconds, from 15 through 3600. Defaults to 60; zero is invalid."},
 			"auth_kind":              schema.StringAttribute{Optional: true, Computed: true, Default: stringdefault.StaticString("none"), MarkdownDescription: "Authentication kind: `none` (default), `basic`, or `bearer`. `none` forbids credentials; `basic` uses username/password; `bearer` uses only token.", Validators: []validator.String{enumRule{"none", "basic", "bearer"}}},
 			"username":               schema.StringAttribute{Optional: true, Computed: true, Default: stringdefault.StaticString(""), MarkdownDescription: "Basic authentication username. Defaults to an empty string; a nonblank username is required for `basic`. Must be empty for `none` or `bearer`."},
-			"password":               schema.StringAttribute{Optional: true, Sensitive: true, MarkdownDescription: "Basic authentication password, only for `basic`. Omission or `null` preserves a saved server secret; an empty string explicitly replaces it with an empty password. Configured values persist in Terraform state even though marked sensitive; the API never returns the secret."},
-			"token":                  schema.StringAttribute{Optional: true, Sensitive: true, MarkdownDescription: "Bearer polling credential, only for `bearer`. Omission or `null` preserves a saved server secret. A replacement must be nonempty and contain no whitespace or control characters. Configured values persist in Terraform state even though marked sensitive; the API never returns the secret."},
+			"password":               schema.StringAttribute{Optional: true, Sensitive: true, MarkdownDescription: "Basic authentication password, only for `basic`. Omission or `null` preserves a saved server secret only for the same authentication kind and origin; an empty string explicitly replaces it with an empty password. Configured values persist in Terraform state even though marked sensitive; the API never returns the secret."},
+			"token":                  schema.StringAttribute{Optional: true, Sensitive: true, MarkdownDescription: "Bearer polling credential, only for `bearer`. Omission or `null` preserves a saved server secret only for the same authentication kind and origin. A replacement must be nonempty and contain no whitespace or control characters. Configured values persist in Terraform state even though marked sensitive; the API never returns the secret."},
 			"receivers":              schema.ListAttribute{Optional: true, Computed: true, ElementType: types.StringType, Default: listdefault.StaticValue(integrationStrings(nil)), MarkdownDescription: "Up to 32 unique Alertmanager receiver names of 1–255 bytes. Defaults to an empty list, which clears the filter."},
 			"respect_route_schedule": schema.BoolAttribute{Optional: true, Computed: true, Default: booldefault.StaticBool(false), MarkdownDescription: "Respect Alertmanager route schedules for the selected receivers. Requires at least one receiver. Defaults to false."},
+			"credential_version":     schema.Int64Attribute{Optional: true, MarkdownDescription: "Positive local marker for an explicit credential write. Set or change it with a password or token to resend the same value, including after a scheme, host or effective port change. A different credential value normally needs no marker change. After external origin drift, use a new version to send any credential to a different origin. Omission or null does not force a write. Import cannot recover the marker."},
 			"has_secret":             schema.BoolAttribute{Computed: true, MarkdownDescription: "Whether the backend stores a polling credential. This flag does not reveal or recover the secret."},
 		}},
 	}}
@@ -70,14 +71,23 @@ func (*integrationResource) Schema(_ context.Context, _ resource.SchemaRequest, 
 // configuration is unchanged. Keep the refreshed state only for a true no-op.
 // Explicit empty lists are replacements, and unknown input is never ignored.
 func (*integrationResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
-	if req.Plan.Raw.IsNull() || req.State.Raw.IsNull() {
+	if req.Plan.Raw.IsNull() {
 		return
 	}
 	var config, plan, old integrationModel
 	resp.Diagnostics.Append(req.Config.Get(ctx, &config)...)
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
-	resp.Diagnostics.Append(req.State.Get(ctx, &old)...)
-	if resp.Diagnostics.HasError() || !config.LinkRules.IsNull() {
+	if !req.State.Raw.IsNull() {
+		resp.Diagnostics.Append(req.State.Get(ctx, &old)...)
+	}
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	creating := req.State.Raw.IsNull() || !plan.SourceKind.IsUnknown() && !plan.SourceKind.Equal(old.SourceKind)
+	if pollingWriteSecret(old.Polling, plan.Polling, plan.SourceKind.ValueString(), true, creating, &resp.Diagnostics) {
+		checkPollingOrigin(ctx, req.Private, plan.Polling, &resp.Diagnostics)
+	}
+	if resp.Diagnostics.HasError() || req.State.Raw.IsNull() || !config.LinkRules.IsNull() {
 		return
 	}
 	if !plan.SourceKind.Equal(old.SourceKind) || !plan.Name.Equal(old.Name) || !plan.Enabled.Equal(old.Enabled) ||
@@ -96,6 +106,10 @@ func (*integrationResource) ModifyPlan(ctx context.Context, req resource.ModifyP
 func (r *integrationResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
 	var plan integrationModel
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	pollingWriteSecret(types.ObjectNull(integrationPollingTypes), plan.Polling, plan.SourceKind.ValueString(), false, true, &resp.Diagnostics)
 	if resp.Diagnostics.HasError() {
 		return
 	}
@@ -146,6 +160,9 @@ func (r *integrationResource) Create(ctx context.Context, req resource.CreateReq
 	}
 	m, d := integrationState(ctx, v, plan)
 	resp.Diagnostics.Append(d...)
+	if plan.Enabled.ValueBool() {
+		rememberPollingDrift(ctx, resp.Private, plan.Polling, m.Polling, &resp.Diagnostics)
+	}
 	resp.Diagnostics.Append(resp.State.Set(ctx, m)...)
 	if resp.Diagnostics.HasError() {
 		return
@@ -172,6 +189,7 @@ func (r *integrationResource) Create(ctx context.Context, req resource.CreateReq
 		plan.Token, plan.FormattedWebhookURL = m.Token, m.FormattedWebhookURL
 		m, d = integrationState(ctx, fresh, plan)
 		resp.Diagnostics.Append(d...)
+		rememberPollingDrift(ctx, resp.Private, plan.Polling, m.Polling, &resp.Diagnostics)
 		resp.Diagnostics.Append(resp.State.Set(ctx, m)...)
 	}
 }
@@ -193,6 +211,7 @@ func (r *integrationResource) Read(ctx context.Context, req resource.ReadRequest
 	}
 	m, d := integrationState(ctx, v, state)
 	resp.Diagnostics.Append(d...)
+	rememberPollingDrift(ctx, resp.Private, state.Polling, m.Polling, &resp.Diagnostics)
 	resp.Diagnostics.Append(resp.State.Set(ctx, m)...)
 }
 
@@ -218,16 +237,12 @@ func (r *integrationResource) Update(ctx context.Context, req resource.UpdateReq
 		var d diag.Diagnostics
 		patch.Polling, d = integrationPollInput(ctx, plan.Polling)
 		resp.Diagnostics.Append(d...)
-		if patch.Polling != nil && !state.Polling.IsNull() {
-			a, b := state.Polling.Attributes(), plan.Polling.Attributes()
-			if a["auth_kind"].Equal(b["auth_kind"]) {
-				if a["password"].Equal(b["password"]) {
-					patch.Polling.Password = nil
-				}
-				if a["token"].Equal(b["token"]) {
-					patch.Polling.Token = nil
-				}
-			}
+		send := pollingWriteSecret(state.Polling, plan.Polling, plan.SourceKind.ValueString(), false, false, &resp.Diagnostics)
+		if send {
+			checkPollingOrigin(ctx, req.Private, plan.Polling, &resp.Diagnostics)
+		}
+		if patch.Polling != nil && !send {
+			patch.Polling.Password, patch.Polling.Token = nil, nil
 		}
 		if plan.Polling.IsNull() {
 			patch.Polling = &client.IntegrationPollingInput{Enabled: false}
@@ -265,6 +280,9 @@ func (r *integrationResource) Update(ctx context.Context, req resource.UpdateReq
 			state.LinkRules = plan.LinkRules
 		}
 		if patch.Polling != nil {
+			if resp.Private != nil {
+				resp.Diagnostics.Append(resp.Private.SetKey(ctx, pollingDriftKey, nil)...)
+			}
 			state.Polling, ds = committedPolling(plan.Polling)
 			resp.Diagnostics.Append(ds...)
 		}
@@ -282,6 +300,7 @@ func (r *integrationResource) Update(ctx context.Context, req resource.UpdateReq
 	prior.Token, prior.FormattedWebhookURL = state.Token, state.FormattedWebhookURL
 	m, d := integrationState(ctx, v, prior)
 	resp.Diagnostics.Append(d...)
+	rememberPollingDrift(ctx, resp.Private, prior.Polling, m.Polling, &resp.Diagnostics)
 	resp.Diagnostics.Append(resp.State.Set(ctx, m)...)
 }
 

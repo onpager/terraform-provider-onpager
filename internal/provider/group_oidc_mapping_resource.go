@@ -12,6 +12,7 @@ import (
 
 type oidcGroupMappingResource struct{ configuredResource }
 type groupMappingModel struct {
+	RequestID    types.String `tfsdk:"request_id"`
 	ID           types.String `tfsdk:"id"`
 	GroupID      types.String `tfsdk:"group_id"`
 	ProviderSlug types.String `tfsdk:"provider_slug"`
@@ -26,8 +27,11 @@ func (*oidcGroupMappingResource) Metadata(_ context.Context, req resource.Metada
 	resp.TypeName = req.ProviderTypeName + "_oidc_group_mapping"
 }
 func (*oidcGroupMappingResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
+	owner := groupOwnerAttribute()
+	owner.PlanModifiers = directoryReplacement()
 	resp.Schema = schema.Schema{MarkdownDescription: "Manage one local OIDC-to-group mapping for an existing group.", Attributes: map[string]schema.Attribute{
-		"id": idAttribute(), "group_id": groupOwnerAttribute(),
+		"request_id": directoryRequestIDAttribute(false),
+		"id":         idAttribute(), "group_id": owner,
 		"provider_slug": schema.StringAttribute{Required: true, MarkdownDescription: "Literal deployment provider slug: 1–64 letters, digits, `_` or `-`. Updates replace this mapping in place; no IdP lookup is performed.", Validators: []validator.String{groupStringRule{kind: "provider"}}},
 		"issuer":        schema.StringAttribute{Required: true, MarkdownDescription: "Nonblank literal OIDC issuer without NUL. Case and whitespace are preserved. Must match the configured deployment binding for eligibility.", Validators: []validator.String{groupStringRule{kind: "issuer"}}},
 		"client_id":     schema.StringAttribute{Required: true, MarkdownDescription: "Nonempty literal OIDC client ID without NUL. Case and whitespace are preserved; null and empty values are invalid.", Validators: []validator.String{groupStringRule{kind: "literal"}}},
@@ -38,8 +42,8 @@ func (*oidcGroupMappingResource) Schema(_ context.Context, _ resource.SchemaRequ
 func groupMappingPayload(m groupMappingModel) client.OIDCGroupMappingInput {
 	return client.OIDCGroupMappingInput{ProviderSlug: m.ProviderSlug.ValueString(), Issuer: m.Issuer.ValueString(), ClientID: m.ClientID.ValueString(), ExternalKey: m.ExternalKey.ValueString()}
 }
-func groupMappingState(v client.OIDCGroupMapping) groupMappingModel {
-	return groupMappingModel{ID: types.StringValue(v.ID), GroupID: types.StringValue(v.GroupID), ProviderSlug: types.StringValue(v.ProviderSlug), Issuer: types.StringValue(v.Issuer), ClientID: types.StringValue(v.ClientID), ExternalKey: types.StringValue(v.ExternalKey), Revision: types.Int64Value(v.Revision)}
+func groupMappingState(v client.OIDCGroupMapping, key types.String) groupMappingModel {
+	return groupMappingModel{RequestID: key, ID: types.StringValue(v.ID), GroupID: types.StringValue(v.GroupID), ProviderSlug: types.StringValue(v.ProviderSlug), Issuer: types.StringValue(v.Issuer), ClientID: types.StringValue(v.ClientID), ExternalKey: types.StringValue(v.ExternalKey), Revision: types.Int64Value(v.Revision)}
 }
 func (r *oidcGroupMappingResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
 	var p groupMappingModel
@@ -47,9 +51,14 @@ func (r *oidcGroupMappingResource) Create(ctx context.Context, req resource.Crea
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	v, e := r.client.CreateOIDCGroupMapping(ctx, p.GroupID.ValueString(), groupMappingPayload(p))
+	if !validDirectoryKey(p.RequestID, &resp.Diagnostics) {
+		return
+	}
+	in := groupMappingPayload(p)
+	in.RequestID = p.RequestID.ValueString()
+	v, e := r.client.CreateOIDCGroupMapping(ctx, p.GroupID.ValueString(), in)
 	if e != nil {
-		if validID(v.ID) && (v.GroupID == "" || v.GroupID == p.GroupID.ValueString()) {
+		if p.RequestID.IsNull() && validID(v.ID) && (v.GroupID == "" || v.GroupID == p.GroupID.ValueString()) {
 			p.ID = types.StringValue(v.ID)
 			p.Revision = types.Int64Null()
 			if v.Revision > 0 {
@@ -57,10 +66,16 @@ func (r *oidcGroupMappingResource) Create(ctx context.Context, req resource.Crea
 			}
 			resp.Diagnostics.Append(resp.State.Set(ctx, &p)...)
 		}
-		apiDiagnostic(&resp.Diagnostics, "create OnPager OIDC group mapping", e)
+		directoryCreateDiagnostic(&resp.Diagnostics, "create OnPager OIDC group mapping", e)
 		return
 	}
-	resp.Diagnostics.Append(resp.State.Set(ctx, groupMappingState(v))...)
+	if !p.RequestID.IsNull() {
+		current, err := r.client.GetOIDCGroupMapping(ctx, p.GroupID.ValueString(), v.ID)
+		if !verifyDirectoryReceipt(&resp.Diagnostics, p.GroupID.ValueString()+"/"+v.ID, current == v, err) {
+			return
+		}
+	}
+	resp.Diagnostics.Append(resp.State.Set(ctx, groupMappingState(v, p.RequestID))...)
 }
 func (r *oidcGroupMappingResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
 	var s groupMappingModel
@@ -77,13 +92,18 @@ func (r *oidcGroupMappingResource) Read(ctx context.Context, req resource.ReadRe
 		apiDiagnostic(&resp.Diagnostics, "read OnPager OIDC group mapping", e)
 		return
 	}
-	resp.Diagnostics.Append(resp.State.Set(ctx, groupMappingState(v))...)
+	resp.Diagnostics.Append(resp.State.Set(ctx, groupMappingState(v, s.RequestID))...)
 }
 func (r *oidcGroupMappingResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
 	var p, s groupMappingModel
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &p)...)
 	resp.Diagnostics.Append(req.State.Get(ctx, &s)...)
 	if resp.Diagnostics.HasError() {
+		return
+	}
+	if !p.RequestID.Equal(s.RequestID) && groupMappingPayload(p) == groupMappingPayload(s) {
+		s.RequestID = p.RequestID
+		resp.Diagnostics.Append(resp.State.Set(ctx, s)...)
 		return
 	}
 	v, e := r.client.UpdateOIDCGroupMapping(ctx, s.GroupID.ValueString(), s.ID.ValueString(), s.Revision.ValueInt64(), groupMappingPayload(p))
@@ -97,7 +117,7 @@ func (r *oidcGroupMappingResource) Update(ctx context.Context, req resource.Upda
 		apiDiagnostic(&resp.Diagnostics, "replace OnPager OIDC group mapping", e)
 		return
 	}
-	resp.Diagnostics.Append(resp.State.Set(ctx, groupMappingState(v))...)
+	resp.Diagnostics.Append(resp.State.Set(ctx, groupMappingState(v, p.RequestID))...)
 }
 func (r *oidcGroupMappingResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
 	var s groupMappingModel

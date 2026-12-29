@@ -16,6 +16,7 @@ import (
 
 type serviceAccountResource struct{ configuredResource }
 type serviceAccountModel struct {
+	RequestID   types.String `tfsdk:"request_id"`
 	ID          types.String `tfsdk:"id"`
 	DisplayName types.String `tfsdk:"display_name"`
 	OwnerTeamID types.String `tfsdk:"owner_team_id"`
@@ -28,6 +29,7 @@ func (*serviceAccountResource) Metadata(_ context.Context, req resource.Metadata
 }
 func (*serviceAccountResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{MarkdownDescription: "Manage a native OnPager service account, its management owner and active state.", Attributes: map[string]schema.Attribute{
+		"request_id":    directoryRequestIDAttribute(false),
 		"id":            idAttribute(),
 		"display_name":  schema.StringAttribute{Required: true, MarkdownDescription: "Account label of 1–128 UTF-8 bytes, without NUL or leading/trailing whitespace. Display names need not be unique.", Validators: []validator.String{iamTextRule{label: true}}},
 		"owner_team_id": schema.StringAttribute{Optional: true, MarkdownDescription: "Management owner team UUID. Omission or `null` means tenant-level management and clears any prior owner. Must be a nonzero canonical lowercase UUID when set. Updates require `service_accounts.update` in both old and new areas. Ownership does not grant business access or limit the account's roles.", Validators: []validator.String{stringRule{uuid: true}}},
@@ -80,8 +82,8 @@ func iamNullableID(v *string) types.String {
 	}
 	return types.StringValue(*v)
 }
-func serviceAccountState(v client.ServiceAccount) serviceAccountModel {
-	return serviceAccountModel{ID: types.StringValue(v.ID), DisplayName: types.StringValue(v.DisplayName), OwnerTeamID: iamNullableID(v.OwnerTeamID), Active: types.BoolValue(v.Active)}
+func serviceAccountState(v client.ServiceAccount, key types.String) serviceAccountModel {
+	return serviceAccountModel{RequestID: key, ID: types.StringValue(v.ID), DisplayName: types.StringValue(v.DisplayName), OwnerTeamID: iamNullableID(v.OwnerTeamID), Active: types.BoolValue(v.Active)}
 }
 func serviceAccountInput(v serviceAccountModel) (client.ServiceAccountInput, error) {
 	if v.DisplayName.IsNull() || v.DisplayName.IsUnknown() || !(iamTextRule{label: true}).valid(v.DisplayName.ValueString()) || v.Active.IsUnknown() || v.Active.IsNull() {
@@ -101,19 +103,30 @@ func (r *serviceAccountResource) Create(ctx context.Context, req resource.Create
 		apiDiagnostic(&resp.Diagnostics, "configure OnPager service account", err)
 		return
 	}
+	if !validDirectoryKey(plan.RequestID, &resp.Diagnostics) {
+		return
+	}
+	in.RequestID = plan.RequestID.ValueString()
 	v, err := r.client.CreateServiceAccount(ctx, in)
 	if err != nil {
 		var apiErr *client.APIError
-		if !errors.As(err, &apiErr) && validID(v.ID) {
+		if plan.RequestID.IsNull() && !errors.As(err, &apiErr) && validID(v.ID) {
 			partial := plan
 			partial.ID = types.StringValue(v.ID)
 			partial.Active = types.BoolValue(true)
 			resp.Diagnostics.Append(resp.State.Set(ctx, partial)...)
 		}
-		apiDiagnostic(&resp.Diagnostics, "create OnPager service account", err)
+		directoryCreateDiagnostic(&resp.Diagnostics, "create OnPager service account", err)
 		return
 	}
-	resp.Diagnostics.Append(resp.State.Set(ctx, serviceAccountState(v))...)
+	if !plan.RequestID.IsNull() {
+		current, err := r.client.GetServiceAccount(ctx, v.ID)
+		matches := current.DisplayName == v.DisplayName && current.Active == v.Active && iamNullableID(current.OwnerTeamID).Equal(iamNullableID(v.OwnerTeamID))
+		if !verifyDirectoryReceipt(&resp.Diagnostics, v.ID, matches, err) {
+			return
+		}
+	}
+	resp.Diagnostics.Append(resp.State.Set(ctx, serviceAccountState(v, plan.RequestID))...)
 	if resp.Diagnostics.HasError() || plan.Active.ValueBool() == v.Active {
 		return
 	}
@@ -127,7 +140,7 @@ func (r *serviceAccountResource) Create(ctx context.Context, req resource.Create
 		return
 	}
 	v.Active = plan.Active.ValueBool()
-	resp.Diagnostics.Append(resp.State.Set(ctx, serviceAccountState(v))...)
+	resp.Diagnostics.Append(resp.State.Set(ctx, serviceAccountState(v, plan.RequestID))...)
 }
 func (r *serviceAccountResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
 	var state serviceAccountModel
@@ -144,7 +157,7 @@ func (r *serviceAccountResource) Read(ctx context.Context, req resource.ReadRequ
 		apiDiagnostic(&resp.Diagnostics, "read OnPager service account", err)
 		return
 	}
-	resp.Diagnostics.Append(resp.State.Set(ctx, serviceAccountState(v))...)
+	resp.Diagnostics.Append(resp.State.Set(ctx, serviceAccountState(v, state.RequestID))...)
 }
 func (r *serviceAccountResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
 	var state, plan serviceAccountModel
@@ -158,13 +171,20 @@ func (r *serviceAccountResource) Update(ctx context.Context, req resource.Update
 		apiDiagnostic(&resp.Diagnostics, "configure OnPager service account", err)
 		return
 	}
+	if !state.RequestID.Equal(plan.RequestID) {
+		state.RequestID = plan.RequestID
+		resp.Diagnostics.Append(resp.State.Set(ctx, state)...)
+		if resp.Diagnostics.HasError() {
+			return
+		}
+	}
 	if !state.DisplayName.Equal(plan.DisplayName) || !state.OwnerTeamID.Equal(plan.OwnerTeamID) {
 		v, err := r.client.UpdateServiceAccount(ctx, state.ID.ValueString(), in)
 		if err != nil {
 			apiDiagnostic(&resp.Diagnostics, "update OnPager service account", err)
 			return
 		}
-		state = serviceAccountState(v)
+		state = serviceAccountState(v, state.RequestID)
 		resp.Diagnostics.Append(resp.State.Set(ctx, state)...)
 		if resp.Diagnostics.HasError() {
 			return

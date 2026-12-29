@@ -1,0 +1,1 @@
+terraform import onpager_time_settings.example tenant

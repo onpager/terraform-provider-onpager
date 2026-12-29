@@ -1,0 +1,1 @@
+terraform import onpager_notification_bundling_settings.example tenant

@@ -11,6 +11,7 @@ import (
 )
 
 type GroupInput struct {
+	RequestID   string `json:"-"`
 	Key         string `json:"key"`
 	Name        string `json:"name"`
 	Description string `json:"description"`
@@ -114,6 +115,7 @@ func (c *Client) RemoveGroupMembership(ctx context.Context, group, user string) 
 }
 
 type OIDCGroupMappingInput struct {
+	RequestID    string `json:"-"`
 	ProviderSlug string `json:"provider_slug"`
 	Issuer       string `json:"issuer"`
 	ClientID     string `json:"client_id"`

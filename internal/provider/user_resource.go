@@ -10,8 +10,6 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/booldefault"
-	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
-	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/onpager/terraform-provider-onpager/internal/client"
@@ -19,6 +17,7 @@ import (
 
 type userResource struct{ configuredResource }
 type userModel struct {
+	RequestID                     types.String `tfsdk:"request_id"`
 	ID                            types.String `tfsdk:"id"`
 	DisplayName                   types.String `tfsdk:"display_name"`
 	Login                         types.String `tfsdk:"login"`
@@ -36,9 +35,10 @@ func (*userResource) Metadata(_ context.Context, req resource.MetadataRequest, r
 }
 func (*userResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{MarkdownDescription: "Manage a local OnPager user, metadata and active state with a creation-only write-only password.", Attributes: map[string]schema.Attribute{
+		"request_id":                       directoryRequestIDAttribute(true),
 		"id":                               idAttribute(),
 		"display_name":                     schema.StringAttribute{Required: true, MarkdownDescription: "Nonempty display name without NUL or surrounding whitespace. Mutable; sent through an unversioned sparse metadata PATCH.", Validators: []validator.String{iamTextRule{}}},
-		"login":                            schema.StringAttribute{Required: true, MarkdownDescription: "Immutable local login, without NUL or surrounding whitespace. The backend Unicode case-folds it and enforces uniqueness, including retained inactive users. The configured spelling is preserved; login_normalized reports the stored value. Changing login replaces the user, deactivating the old UUID. For import, configure the stored login spelling.", Validators: []validator.String{iamTextRule{}}, PlanModifiers: []planmodifier.String{stringplanmodifier.RequiresReplace()}},
+		"login":                            schema.StringAttribute{Required: true, MarkdownDescription: "Immutable local login, without NUL or surrounding whitespace. The backend Unicode case-folds it and enforces uniqueness, including retained inactive users. The configured spelling is preserved; login_normalized reports the stored value. Changing login replaces the user, deactivating the old UUID. For import, configure the stored login spelling.", Validators: []validator.String{iamTextRule{}}, PlanModifiers: directoryReplacement()},
 		"login_normalized":                 schema.StringAttribute{Computed: true, MarkdownDescription: "Observed backend-normalized local login from the direct UUID read. OIDC-only users and protected bootstrap users cannot be managed by this resource."},
 		"email":                            schema.StringAttribute{Optional: true, MarkdownDescription: "Human email. Omission or null means no email and clears a previously configured email; an empty or whitespace-only string also clears it. The backend trims and Unicode case-folds nonempty input; its observed value is email_normalized. Creation accepts identity text; metadata updates require a valid email address. The configured spelling is preserved until external drift. For import, configure the stored normalized spelling."},
 		"email_normalized":                 schema.StringAttribute{Computed: true, MarkdownDescription: "Observed normalized human email, or an empty string when no email is stored. Used to detect external drift while preserving configured input spelling."},
@@ -166,7 +166,10 @@ func (r *userResource) Create(ctx context.Context, req resource.CreateRequest, r
 		resp.Diagnostics.AddAttributeError(path.Root("initial_password_change_required"), "Unknown initial password policy", "The creation-only password policy must be known before creating the user.")
 		return
 	}
-	in := client.LocalUserInput{DisplayName: plan.DisplayName.ValueString(), Login: plan.Login.ValueString(), Email: plan.Email.ValueString(), Password: password.ValueString()}
+	if !validDirectoryKey(plan.RequestID, &resp.Diagnostics) {
+		return
+	}
+	in := client.LocalUserInput{RequestID: plan.RequestID.ValueString(), DisplayName: plan.DisplayName.ValueString(), Login: plan.Login.ValueString(), Email: plan.Email.ValueString(), Password: password.ValueString()}
 	if !policy.IsNull() {
 		in.PasswordChangeRequired = new(policy.ValueBool())
 	}
@@ -178,7 +181,7 @@ func (r *userResource) Create(ctx context.Context, req resource.CreateRequest, r
 		resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
 	}
 	if err != nil {
-		apiDiagnostic(&resp.Diagnostics, "create OnPager user", err)
+		directoryCreateDiagnostic(&resp.Diagnostics, "create OnPager user", err)
 		return
 	}
 	if resp.Diagnostics.HasError() {
@@ -241,6 +244,7 @@ func (r *userResource) Update(ctx context.Context, req resource.UpdateRequest, r
 		return
 	}
 	state.InitialPassword, state.InitialPasswordChangeRequired = types.StringNull(), types.BoolNull()
+	state.RequestID = plan.RequestID
 	patch := client.LocalUserPatch{}
 	if !state.DisplayName.Equal(plan.DisplayName) {
 		patch.DisplayName = new(plan.DisplayName.ValueString())

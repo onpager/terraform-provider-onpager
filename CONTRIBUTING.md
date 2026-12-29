@@ -336,6 +336,28 @@ send, preview or direct database operation is part of these tests.
 
 Additional fixtures and opt-in coverage:
 
+- `TestAccCorrelationRule` creates a disabled rule. Grant tenant
+  `correlation_rules.read`, `correlation_rules.create`, `correlation_rules.update`
+  and `correlation_rules.delete`. Set `ONPAGER_ACC_CORRELATION_TEAM_ID` to an
+  active disposable team UUID to include team scope.
+- Run the following tenant settings tests sequentially on an isolated tenant,
+  including separate PAT and service account runs. Both require
+  `tenant_settings.read` and `tenant_settings.update`.
+  - `TestAccTimeSettings` requires `ONPAGER_ACC_TIME_SETTINGS_DISPOSABLE=1`
+    and inherited UTC. The test changes and resets the tenant time zone.
+  - `TestAccNotificationBundlingSettings` requires
+    `ONPAGER_ACC_NOTIFICATION_BUNDLING_DISPOSABLE=1` and disabled bundling with
+    threshold 6, bot and voice windows of 30 and 120 seconds, both repeat
+    intervals at 900 seconds and a row limit of 5. The test briefly enables
+    bundling and restores the fixture.
+- `TestAccPollingCredentials` requires `ONPAGER_ACC_POLLING_DISPOSABLE=1`, a
+  configured credential keyring and integration read, create, update, disable
+  and delete grants. It keeps polling disabled and uses synthetic credentials.
+- `TestAccDirectoryRequest` requires `ONPAGER_ACC_DIRECTORY_DISPOSABLE=1`.
+  Grant create and read access to local users, service accounts, groups and
+  OIDC group mappings, deactivation of both identities and deletion of groups
+  and mappings. The test deletes its group and mapping. Inactive users and
+  service accounts remain after cleanup.
 - Set `ONPAGER_ACC_AGENT_TEAM_ID` to an active disposable team UUID for
   `TestAccAgentConfiguration`. Grant `agent.global.configure` and grant
   `agent.manage` on that team. The test uses unique server and scenario names,

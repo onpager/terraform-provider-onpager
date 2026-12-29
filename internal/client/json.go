@@ -78,9 +78,12 @@ func (c *Client) rawJSONRequestHeaders(ctx context.Context, method, route string
 		}
 		body = bytes.NewReader(data)
 	}
-	var headers http.Header
+	headers, err := directoryHeaders(method, input)
+	if err != nil {
+		return nil, 0, err
+	}
 	if tag != "" {
-		headers = http.Header{"If-Match": []string{tag}}
+		headers.Set("If-Match", tag)
 	}
 	res, err := c.do(ctx, method, route, body, headers)
 	if err != nil {

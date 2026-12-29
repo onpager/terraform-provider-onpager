@@ -76,17 +76,18 @@ Optional:
 
 Required:
 
-- `base_url` (String) Explicit nonempty HTTP(S) base URL, required even when polling is disabled. Must have a host and no user information, query, fragment, encoded path, backslashes, or dot path segments. Trailing slashes are accepted.
+- `base_url` (String) Explicit nonempty HTTP(S) base URL, required even when polling is disabled. Must have a host and no user information, query, fragment, encoded path, backslashes, or dot path segments. Trailing slashes are accepted. Omit the alerts API suffix (`/api/v2/alerts` for Alertmanager or `/api/v1/alerts` for Prometheus and vmalert).
 
 Optional:
 
 - `auth_kind` (String) Authentication kind: `none` (default), `basic`, or `bearer`. `none` forbids credentials; `basic` uses username/password; `bearer` uses only token.
+- `credential_version` (Number) Positive local marker for an explicit credential write. Set or change it with a password or token to resend the same value, including after a scheme, host or effective port change. A different credential value normally needs no marker change. After external origin drift, use a new version to send any credential to a different origin. Omission or null does not force a write. Import cannot recover the marker.
 - `enabled` (Boolean) Whether the backend polls the configured endpoint. Defaults to `false`. Polling also requires the integration to be enabled.
 - `interval_seconds` (Number) Polling interval in whole seconds, from 15 through 3600. Defaults to 60; zero is invalid.
-- `password` (String, Sensitive) Basic authentication password, only for `basic`. Omission or `null` preserves a saved server secret; an empty string explicitly replaces it with an empty password. Configured values persist in Terraform state even though marked sensitive; the API never returns the secret.
+- `password` (String, Sensitive) Basic authentication password, only for `basic`. Omission or `null` preserves a saved server secret only for the same authentication kind and origin; an empty string explicitly replaces it with an empty password. Configured values persist in Terraform state even though marked sensitive; the API never returns the secret.
 - `receivers` (List of String) Up to 32 unique Alertmanager receiver names of 1–255 bytes. Defaults to an empty list, which clears the filter.
 - `respect_route_schedule` (Boolean) Respect Alertmanager route schedules for the selected receivers. Requires at least one receiver. Defaults to false.
-- `token` (String, Sensitive) Bearer polling credential, only for `bearer`. Omission or `null` preserves a saved server secret. A replacement must be nonempty and contain no whitespace or control characters. Configured values persist in Terraform state even though marked sensitive; the API never returns the secret.
+- `token` (String, Sensitive) Bearer polling credential, only for `bearer`. Omission or `null` preserves a saved server secret only for the same authentication kind and origin. A replacement must be nonempty and contain no whitespace or control characters. Configured values persist in Terraform state even though marked sensitive; the API never returns the secret.
 - `username` (String) Basic authentication username. Defaults to an empty string; a nonblank username is required for `basic`. Must be empty for `none` or `bearer`.
 
 Read-Only:
@@ -139,8 +140,28 @@ unsupported. Only confirmed absence removes state during refresh.
 Sentry uses a client secret instead of a generated token. It can be supplied
 at creation or later. Omitting the secret preserves the server credential.
 Other sources return a token once on create. Grafana OnCall also returns a
-formatted secret URL or path once. Both survive refresh and updates. Import cannot recover it. Null polling secrets preserve saved
-credentials; an explicit empty Basic password replaces it with an empty value.
+formatted secret URL or path once. Both survive refresh and updates. Import
+cannot recover these values.
+
+Set `polling.base_url` to the server URL with any proxy prefix, even when
+polling is disabled. Control appends `/api/v2/alerts` for Alertmanager and
+`/api/v1/alerts` for Prometheus or vmalert. Omit this suffix from the URL.
+
+Changing the proxy path alone keeps the saved credential. Omitted or null
+credentials preserve the saved value for the same authentication kind and
+origin. An explicit empty Basic password sets an empty value. A change to the
+scheme, host (case insensitive) or effective port requires a replacement
+credential. To reuse the same value deliberately, supply it and set or
+change `polling.credential_version` to a positive integer in the same plan.
+This includes an empty Basic password. Terraform stores the version locally.
+Removing it alone never authorizes reuse. Apply the same rule when changing
+the source type and the origin together.
+
+If an external edit changes the origin, refresh discards the old credential
+from the polling block. Terraform keeps its previous origin and version in
+private state. To send a credential to a different origin after this drift,
+set a new version even if you supply a different secret. Restoring the
+original address with its configured credential needs no version change.
 
 Webhook tokens, polling credentials and configuration persist in Terraform
 state. Sensitive attributes hide normal display but do not encrypt state files.

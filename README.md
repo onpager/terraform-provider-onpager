@@ -60,9 +60,15 @@ configuration, Vault integration and timezone semantics.
 - [Data source reference](docs/data-sources)
 - [Examples](examples)
 
-The provider includes 48 resources and seven data sources. Reference schemas are
+The provider includes 51 resources and seven data sources. Reference schemas are
 built from the provider with `tfplugindocs`; templates contain lifecycle,
 permissions and import contracts.
+
+[Correlation rules](docs/resources/correlation_rule.md) group related alerts
+using fixed or sliding windows. [Notification bundling](docs/resources/notification_bundling_settings.md)
+combines automatic bot messages and voice calls during bursts. The
+[tenant time zone](docs/resources/time_settings.md) sets a shared default
+independently of the provider's request timezone.
 
 [Investigation settings](docs/guides/investigations.md) connect shared MCP
 servers, agent profiles, scenarios and team instructions. The

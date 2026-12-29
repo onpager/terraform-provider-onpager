@@ -83,7 +83,7 @@ func (*integrationResource) ValidateConfig(ctx context.Context, req resource.Val
 	}
 	if !p.BaseURL.IsUnknown() {
 		u, err := url.Parse(p.BaseURL.ValueString())
-		valid := err == nil && u.Hostname() != "" && (u.Scheme == "http" || u.Scheme == "https") && u.User == nil && u.RawQuery == "" && !u.ForceQuery && u.Fragment == "" && u.Opaque == "" && u.RawPath == "" && !strings.Contains(u.Path, "\\")
+		valid := err == nil && u.Hostname() != "" && (u.Scheme == "http" || u.Scheme == "https") && u.User == nil && u.RawQuery == "" && !u.ForceQuery && !strings.Contains(p.BaseURL.ValueString(), "#") && u.Opaque == "" && u.RawPath == "" && !strings.Contains(u.Path, "\\")
 		if valid {
 			for _, part := range strings.Split(u.Path, "/") {
 				if part == "." || part == ".." {
@@ -91,7 +91,9 @@ func (*integrationResource) ValidateConfig(ctx context.Context, req resource.Val
 				}
 			}
 		}
-		if !valid {
+		if valid && pollingAPISuffix(kind, p.BaseURL.ValueString()) {
+			resp.Diagnostics.AddAttributeError(base.AtName("base_url"), "Unexpected alerts API path", "Remove the source API suffix. Control appends the alerts path to the configured base URL.")
+		} else if !valid {
 			resp.Diagnostics.AddAttributeError(base.AtName("base_url"), "Invalid polling URL", "Use an HTTP(S) base URL without user information, query, fragment or dot path segments.")
 		}
 	}

@@ -14,6 +14,7 @@ Manage one local OIDC-to-group mapping for an existing group.
 
 ```terraform
 resource "onpager_oidc_group_mapping" "example" {
+  request_id    = var.create_request_id
   group_id      = var.group_id
   provider_slug = "primary"
   issuer        = "https://identity.example.invalid"
@@ -24,6 +25,12 @@ resource "onpager_oidc_group_mapping" "example" {
 variable "group_id" {
   description = "Existing custom group UUID; each resource manages one explicit local mapping."
   type        = string
+}
+
+variable "create_request_id" {
+  description = "Optional UUID for a single creation. Keep it stable on retry and change it for replacement."
+  type        = string
+  default     = null
 }
 ```
 
@@ -38,10 +45,29 @@ variable "group_id" {
 - `issuer` (String) Nonblank literal OIDC issuer without NUL. Case and whitespace are preserved. Must match the configured deployment binding for eligibility.
 - `provider_slug` (String) Literal deployment provider slug: 1–64 letters, digits, `_` or `-`. Updates replace this mapping in place; no IdP lookup is performed.
 
+### Optional
+
+- `request_id` (String) Optional nonzero canonical lowercase UUID for the create request's Idempotency-Key header. Omission or null sends no key. Use a fresh UUID for each intentional creation. For replacements, change or remove an existing key in the same plan. Stored locally, unavailable on import. Changing it alone updates only the local value for a future create. Repeat the same creation with the same principal, key and payload to recover a lost receipt. The provider verifies the current object before adopting it. A different payload returns HTTP 409.
+
 ### Read-Only
 
 - `id` (String) Stable nonzero canonical lowercase OnPager UUID.
 - `revision` (Number) Independent mapping revision used in strong numeric If-Match for replacement and deletion. Parent and other child revisions are never used.
+
+## Idempotent creation
+
+Set `request_id` to a stable, fresh UUID to send `Idempotency-Key` on the
+create request. Omit it or use `null` to send no key. Terraform stores the
+value locally. Import cannot recover it. Changing only this argument leaves
+the remote object unchanged. Use a new UUID for every intentional creation,
+including replacement, even after the old object is retired.
+
+After a lost response, retry with the same principal, tenant, key, target
+and original creation arguments. A different payload can return HTTP 409.
+Control may replay the original receipt even after changes or deletion.
+The provider verifies the current object by UUID before accepting the
+receipt. If verification fails, inspect the object before retrying or
+importing it.
 
 ## Import
 

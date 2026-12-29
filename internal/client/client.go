@@ -87,6 +87,11 @@ func (c *Client) do(ctx context.Context, method, route string, body io.Reader, h
 	for key, values := range headers {
 		req.Header[key] = values
 	}
+	// net/http treats Idempotency-Key as permission to replay a buffered
+	// POST after certain network failures. Credential writes are single-use.
+	if req.Header.Get("Idempotency-Key") != "" {
+		req.GetBody = nil
+	}
 	if c.timezone != "" {
 		req.Header.Set("Onpager-Timezone", c.timezone)
 	}

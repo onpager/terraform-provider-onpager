@@ -19,6 +19,7 @@ type ManagedUser struct {
 }
 
 type LocalUserInput struct {
+	RequestID              string `json:"-"`
 	DisplayName            string `json:"display_name"`
 	Login                  string `json:"login"`
 	Email                  string `json:"email,omitempty"`

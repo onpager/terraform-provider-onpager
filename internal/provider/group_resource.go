@@ -8,9 +8,7 @@ import (
 
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
-	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringdefault"
-	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/onpager/terraform-provider-onpager/internal/client"
@@ -18,6 +16,7 @@ import (
 
 type groupResource struct{ configuredResource }
 type groupModel struct {
+	RequestID   types.String `tfsdk:"request_id"`
 	ID          types.String `tfsdk:"id"`
 	Key         types.String `tfsdk:"key"`
 	Name        types.String `tfsdk:"name"`
@@ -31,15 +30,16 @@ func (*groupResource) Metadata(_ context.Context, req resource.MetadataRequest, 
 }
 func (*groupResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{MarkdownDescription: "Manage one custom tenant user group and its metadata.", Attributes: map[string]schema.Attribute{
+		"request_id":  directoryRequestIDAttribute(false),
 		"id":          idAttribute(),
-		"key":         schema.StringAttribute{Required: true, MarkdownDescription: "Unique immutable key: 1–63 lowercase letters, digits, `_` or `-`, beginning with a letter or digit. `all_users` is reserved. Changing it replaces the group.", Validators: []validator.String{groupStringRule{kind: "key"}}, PlanModifiers: []planmodifier.String{stringplanmodifier.RequiresReplace()}},
+		"key":         schema.StringAttribute{Required: true, MarkdownDescription: "Unique immutable key: 1–63 lowercase letters, digits, `_` or `-`, beginning with a letter or digit. `all_users` is reserved. Changing it replaces the group.", Validators: []validator.String{groupStringRule{kind: "key"}}, PlanModifiers: directoryReplacement()},
 		"name":        schema.StringAttribute{Required: true, MarkdownDescription: "Nonempty display name without leading/trailing whitespace or NUL. Display names may repeat; only the key is unique.", Validators: []validator.String{groupStringRule{kind: "name"}}},
 		"description": schema.StringAttribute{Optional: true, Computed: true, Default: stringdefault.StaticString(""), MarkdownDescription: "Literal description without NUL. Omitted or null defaults to an empty string; an empty string clears the description. Metadata PATCH sends only changed fields.", Validators: []validator.String{groupStringRule{kind: "text"}}},
 		"revision":    schema.Int64Attribute{Computed: true, MarkdownDescription: "Current group metadata revision, used only for group deletion. Manual memberships and OIDC mappings do not advance it."},
 	}}
 }
-func groupState(v client.Group) groupModel {
-	return groupModel{ID: types.StringValue(v.ID), Key: types.StringValue(v.Key), Name: types.StringValue(v.Name), Description: types.StringValue(v.Description), Revision: types.Int64Value(v.Revision)}
+func groupState(v client.Group, key types.String) groupModel {
+	return groupModel{RequestID: key, ID: types.StringValue(v.ID), Key: types.StringValue(v.Key), Name: types.StringValue(v.Name), Description: types.StringValue(v.Description), Revision: types.Int64Value(v.Revision)}
 }
 func groupSystemDiagnostic(v client.Group) bool { return v.System || v.Key == "all_users" }
 func (r *groupResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
@@ -48,9 +48,12 @@ func (r *groupResource) Create(ctx context.Context, req resource.CreateRequest, 
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	v, e := r.client.CreateGroup(ctx, client.GroupInput{Key: p.Key.ValueString(), Name: p.Name.ValueString(), Description: p.Description.ValueString()})
+	if !validDirectoryKey(p.RequestID, &resp.Diagnostics) {
+		return
+	}
+	v, e := r.client.CreateGroup(ctx, client.GroupInput{RequestID: p.RequestID.ValueString(), Key: p.Key.ValueString(), Name: p.Name.ValueString(), Description: p.Description.ValueString()})
 	if e != nil {
-		if validID(v.ID) && !groupSystemDiagnostic(v) && (v.Key == "" || v.Key == p.Key.ValueString()) {
+		if p.RequestID.IsNull() && validID(v.ID) && !groupSystemDiagnostic(v) && (v.Key == "" || v.Key == p.Key.ValueString()) {
 			p.ID = types.StringValue(v.ID)
 			p.Revision = types.Int64Null()
 			if v.Revision > 0 {
@@ -58,14 +61,20 @@ func (r *groupResource) Create(ctx context.Context, req resource.CreateRequest, 
 			}
 			resp.Diagnostics.Append(resp.State.Set(ctx, &p)...)
 		}
-		apiDiagnostic(&resp.Diagnostics, "create OnPager group", e)
+		directoryCreateDiagnostic(&resp.Diagnostics, "create OnPager group", e)
 		return
 	}
 	if groupSystemDiagnostic(v) {
 		resp.Diagnostics.AddError("Unsupported system group", "The derived All Users group cannot be managed.")
 		return
 	}
-	resp.Diagnostics.Append(resp.State.Set(ctx, groupState(v))...)
+	if !p.RequestID.IsNull() {
+		current, err := r.client.GetGroup(ctx, v.ID)
+		if !verifyDirectoryReceipt(&resp.Diagnostics, v.ID, current == v, err) {
+			return
+		}
+	}
+	resp.Diagnostics.Append(resp.State.Set(ctx, groupState(v, p.RequestID))...)
 }
 func (r *groupResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
 	var s groupModel
@@ -86,7 +95,7 @@ func (r *groupResource) Read(ctx context.Context, req resource.ReadRequest, resp
 		resp.Diagnostics.AddError("Unsupported system group", "The derived All Users group cannot be managed or imported.")
 		return
 	}
-	resp.Diagnostics.Append(resp.State.Set(ctx, groupState(v))...)
+	resp.Diagnostics.Append(resp.State.Set(ctx, groupState(v, s.RequestID))...)
 }
 func (r *groupResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
 	var p, s groupModel
@@ -109,6 +118,7 @@ func (r *groupResource) Update(ctx context.Context, req resource.UpdateRequest, 
 		in.Description = &v
 	}
 	if in.Name == nil && in.Description == nil {
+		s.RequestID = p.RequestID
 		resp.Diagnostics.Append(resp.State.Set(ctx, &s)...)
 		return
 	}
@@ -126,7 +136,7 @@ func (r *groupResource) Update(ctx context.Context, req resource.UpdateRequest, 
 		resp.Diagnostics.AddError("Unsupported system group", "The derived All Users group cannot be managed.")
 		return
 	}
-	resp.Diagnostics.Append(resp.State.Set(ctx, groupState(v))...)
+	resp.Diagnostics.Append(resp.State.Set(ctx, groupState(v, p.RequestID))...)
 }
 func (r *groupResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
 	var s groupModel

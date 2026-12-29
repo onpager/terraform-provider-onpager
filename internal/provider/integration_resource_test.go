@@ -16,7 +16,7 @@ import (
 var integrationPollTypes = map[string]attr.Type{
 	"enabled": types.BoolType, "base_url": types.StringType, "interval_seconds": types.Int64Type,
 	"auth_kind": types.StringType, "username": types.StringType, "password": types.StringType,
-	"token": types.StringType, "has_secret": types.BoolType,
+	"token": types.StringType, "has_secret": types.BoolType, "credential_version": types.Int64Type,
 	"receivers": types.ListType{ElemType: types.StringType}, "respect_route_schedule": types.BoolType,
 }
 
@@ -47,7 +47,7 @@ func TestIntegrationReadRetainsOneTimeAndPollingSecrets(t *testing.T) {
 		"receivers": types.ListValueMust(types.StringType, nil), "respect_route_schedule": types.BoolValue(false),
 		"enabled": types.BoolValue(false), "base_url": types.StringValue("http://127.0.0.1:19090/"),
 		"interval_seconds": types.Int64Value(60), "auth_kind": types.StringValue("basic"), "username": types.StringValue("metrics"),
-		"password": types.StringValue("saved-polling-fixture"), "token": types.StringNull(), "has_secret": types.BoolValue(true),
+		"password": types.StringValue("saved-polling-fixture"), "token": types.StringNull(), "credential_version": types.Int64Null(), "has_secret": types.BoolValue(true),
 	})
 	state := valueState(t, s, v)
 	resp := resource.ReadResponse{State: state}
@@ -123,7 +123,7 @@ func TestIntegrationPollingRequiresExplicitURLWhileDisabled(t *testing.T) {
 				"receivers": types.ListValueMust(types.StringType, nil), "respect_route_schedule": types.BoolValue(false),
 				"enabled": types.BoolValue(false), "base_url": url, "interval_seconds": types.Int64Value(60),
 				"auth_kind": types.StringValue("none"), "username": types.StringValue(""),
-				"password": types.StringNull(), "token": types.StringNull(), "has_secret": types.BoolUnknown(),
+				"password": types.StringNull(), "token": types.StringNull(), "credential_version": types.Int64Null(), "has_secret": types.BoolUnknown(),
 			})
 			state := valueState(t, sr.Schema, v)
 			var resp resource.ValidateConfigResponse
@@ -155,7 +155,7 @@ func TestIntegrationDisabledCreateKeepsCommittedPollingOnFailedRead(t *testing.T
 		"receivers": types.ListValueMust(types.StringType, nil), "respect_route_schedule": types.BoolValue(false),
 		"enabled": types.BoolValue(false), "base_url": types.StringValue("https://polling.invalid"),
 		"interval_seconds": types.Int64Value(60), "auth_kind": types.StringValue("bearer"), "username": types.StringValue(""),
-		"password": types.StringNull(), "token": types.StringValue("fixture-bearer"), "has_secret": types.BoolUnknown(),
+		"password": types.StringNull(), "token": types.StringValue("fixture-bearer"), "credential_version": types.Int64Null(), "has_secret": types.BoolUnknown(),
 	})
 	state := valueState(t, s, v)
 	resp := resource.CreateResponse{State: tfsdk.State{Schema: s}}
