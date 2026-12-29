@@ -63,15 +63,14 @@ profile has been disabled. The provider never retries without the guard.
 To change a scenario with team overrides, apply the following steps separately.
 
 1. Have each team restore inheritance. For a managed prompt, remove its
-   `onpager_team_agent_scenario_override` resource and apply while its profile
-   is still enabled.
+   `onpager_team_agent_scenario_override` resource and apply. A team can also
+   import and reset its instruction while its profile is disabled.
 2. Apply the shared scenario change.
 3. Recreate any desired team overrides if the new definition permits them.
 
-If a profile has already been disabled, the team can no longer read or reset
-its prompt until the original profile is enabled again. A stale revision also
-returns HTTP 409. Refresh and review a new plan after a conflict or an
-uncertain write. The provider never retries a publication automatically.
+A stale revision also returns HTTP 409. Refresh and review a new plan after
+a conflict or an uncertain write. The provider never retries a publication
+automatically.
 
 ## Permissions and sensitive data
 

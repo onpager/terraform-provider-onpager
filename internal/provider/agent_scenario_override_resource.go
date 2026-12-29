@@ -17,6 +17,7 @@ import (
 type teamAgentScenarioOverrideResource struct{ configuredResource }
 
 type teamAgentScenarioOverrideModel struct {
+	ProfileEnabled   types.Bool   `tfsdk:"profile_enabled"`
 	ID               types.String `tfsdk:"id"`
 	TeamID           types.String `tfsdk:"team_id"`
 	ScenarioID       types.String `tfsdk:"scenario_id"`
@@ -34,13 +35,14 @@ func (*teamAgentScenarioOverrideResource) Metadata(_ context.Context, req resour
 }
 
 func (*teamAgentScenarioOverrideResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
-	team := uuidAttribute("Team with an enabled profile assigned to the scenario. Changing this UUID replaces the override.")
+	team := uuidAttribute("Team with a profile assigned to the scenario. Creating or editing the prompt requires an enabled profile. Changing this UUID replaces the override.")
 	scenario := uuidAttribute("Shared enabled scenario that permits team customization. Changing this UUID replaces the override.")
 	team.PlanModifiers = []planmodifier.String{stringplanmodifier.RequiresReplace()}
 	scenario.PlanModifiers = []planmodifier.String{stringplanmodifier.RequiresReplace()}
 	resp.Schema = schema.Schema{
 		MarkdownDescription: "Manage one team's explicit prompt for a shared investigation scenario. Import an existing override before managing it. Destroy restores inheritance from the shared scenario.",
 		Attributes: map[string]schema.Attribute{
+			"profile_enabled":   schema.BoolAttribute{Computed: true, MarkdownDescription: "Whether the assigned profile is enabled. A disabled profile still allows reading, importing and resetting an existing instruction. Terraform never activates the profile through this resource."},
 			"id":                schema.StringAttribute{Computed: true, MarkdownDescription: "Stable team_uuid/scenario_uuid identity, also used for import.", PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()}},
 			"team_id":           team,
 			"scenario_id":       scenario,
@@ -80,11 +82,17 @@ func (r *teamAgentScenarioOverrideResource) save(ctx context.Context, v teamAgen
 	}
 	receipt, err := r.client.PutTeamAgentScenario(ctx, v.TeamID.ValueString(), v.ScenarioID.ValueString(), v.Revision.ValueInt64(), v.OverrideRevision.ValueInt64(), v.Prompt.ValueString())
 	if receipt.Committed {
+		// Control accepts a nonempty prompt only for an enabled profile.
+		v.ProfileEnabled = types.BoolValue(true)
 		v.OverrideRevision = types.Int64Null()
 		if receipt.Revision > 0 {
 			v.OverrideRevision = types.Int64Value(receipt.Revision)
 		}
 		d.Append(state.Set(ctx, v)...)
+	}
+	if client.IsNotFound(err) {
+		d.AddError("Team instruction cannot be written", "Control returned HTTP 404. Check the scenario assignment and whether its team profile is enabled. Disabled profiles permit only reading and resetting the instruction.")
+		return
 	}
 	if err != nil {
 		scenarioWriteDiagnostic(d, "save OnPager team investigation prompt", err)
@@ -114,6 +122,10 @@ func (r *teamAgentScenarioOverrideResource) Create(ctx context.Context, req reso
 		resp.Diagnostics.AddError("Team customization is disabled", "Enable customization on the shared scenario before creating a team prompt.")
 		return
 	}
+	if !current.ProfileEnabled {
+		resp.Diagnostics.AddError("Team profile is disabled", "Creating a team instruction requires an enabled profile. Existing instructions remain readable and can be reset.")
+		return
+	}
 	v.ID = types.StringValue(v.identity())
 	v.Revision, v.OverrideRevision = types.Int64Value(current.Revision), types.Int64Value(current.OverrideRevision)
 	r.save(ctx, v, &resp.State, &resp.Diagnostics)
@@ -138,6 +150,7 @@ func (r *teamAgentScenarioOverrideResource) Read(ctx context.Context, req resour
 		resp.State.RemoveResource(ctx)
 		return
 	}
+	v.ProfileEnabled = types.BoolValue(current.ProfileEnabled)
 	v.Prompt = types.StringValue(current.Prompt)
 	v.Revision, v.OverrideRevision = types.Int64Value(current.Revision), types.Int64Value(current.OverrideRevision)
 	resp.Diagnostics.Append(resp.State.Set(ctx, v)...)
@@ -172,10 +185,24 @@ func (r *teamAgentScenarioOverrideResource) Delete(ctx context.Context, req reso
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	_, err := r.client.PutTeamAgentScenario(ctx, v.TeamID.ValueString(), v.ScenarioID.ValueString(), v.Revision.ValueInt64(), v.OverrideRevision.ValueInt64(), "")
-	if err != nil {
-		scenarioWriteDiagnostic(&resp.Diagnostics, "reset OnPager team investigation prompt", err)
+	receipt, err := r.client.PutTeamAgentScenario(ctx, v.TeamID.ValueString(), v.ScenarioID.ValueString(), v.Revision.ValueInt64(), v.OverrideRevision.ValueInt64(), "")
+	if err == nil {
+		return
 	}
+	// Never rebase a reset. A later binding may reuse the same team revision.
+	if (receipt.Uncertain || receipt.Committed) && ctx.Err() == nil {
+		current, readErr := r.client.GetTeamAgentScenario(ctx, v.TeamID.ValueString(), v.ScenarioID.ValueString())
+		if readErr != nil {
+			apiDiagnostic(&resp.Diagnostics, "confirm the team instruction after an uncertain reset", readErr)
+			return
+		}
+		if current.Inherited && current.Revision == v.Revision.ValueInt64() && current.OverrideRevision == v.OverrideRevision.ValueInt64()+1 {
+			return
+		}
+		resp.Diagnostics.AddError("Team instruction reset could not be confirmed", "The current instruction or revisions differ from the expected reset. Refresh and review a new plan before retrying.")
+		return
+	}
+	scenarioWriteDiagnostic(&resp.Diagnostics, "reset OnPager team investigation prompt", err)
 }
 
 func (*teamAgentScenarioOverrideResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {

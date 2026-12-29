@@ -57,7 +57,7 @@ func (*agentMCPServerResource) Schema(_ context.Context, _ resource.SchemaReques
 				NestedObject: schema.NestedAttributeObject{Attributes: map[string]schema.Attribute{
 					"name":        schema.StringAttribute{Required: true, MarkdownDescription: "Distinct tool name matching `^[a-zA-Z0-9_.-]{1,128}$`."},
 					"description": schema.StringAttribute{Required: true, MarkdownDescription: "Operator-supplied description sent to the model. Must be nonblank and at most 1024 UTF-8 bytes."},
-					"fixed_json":  schema.StringAttribute{Optional: true, MarkdownDescription: "JSON object of fixed tool arguments, typically supplied with jsonencode. Omission, null and an empty object mean no fixed arguments. Stored in state. Do not include secrets."},
+					"fixed_json":  schema.StringAttribute{Optional: true, MarkdownDescription: "JSON object of fixed tool arguments with unique keys. Numeric values retain their precision in nested objects and arrays. Supply JSON text directly for exact numeric literals. Omission, null and an empty object mean no fixed arguments. Stored in state. Do not include secrets."},
 				}}},
 		},
 	}

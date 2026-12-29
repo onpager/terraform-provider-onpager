@@ -2,9 +2,11 @@ package provider_test
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"regexp"
+	"strings"
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
@@ -27,6 +29,7 @@ func TestAccAgentConfiguration(t *testing.T) {
 		scenario = "onpager_agent_scenario.test"
 		override = "onpager_team_agent_scenario_override.test"
 	)
+	const fixed = `{"exact":0.12345678901234567890123,"nested":[{"id":-9007199254740993},"9007199254740993",1.002e-400,1e400],"source_id":9007199254740993}`
 	var serverID, profileID, scenarioID string
 	cfg := func(version int, base string, customize bool) string {
 		hcl := routingAccHeader + fmt.Sprintf(`
@@ -38,8 +41,8 @@ resource "onpager_agent_mcp_server" "test" {
  token_version = %[2]d
  tools = [{
    name = "search"
-   description = "Read logs"
-   fixed_json = jsonencode({limit = %[2]d})
+   description = "Read logs, revision %[2]d"
+   fixed_json = %[5]q
  }]
 }
 resource "onpager_agent_profile" "test" {
@@ -66,7 +69,7 @@ resource "onpager_agent_scenario" "test" {
  customizable = true
  chat_mode = "link"
 }
-`, alias, version, team, base)
+`, alias, version, team, base, fixed)
 		if customize {
 			hcl += fmt.Sprintf(`
 resource "onpager_team_agent_scenario_override" "test" {
@@ -81,6 +84,13 @@ resource "onpager_team_agent_scenario_override" "test" {
 	initial := cfg(1, "Shared.", true)
 	rotated := cfg(2, "Shared.", true)
 	final := cfg(2, "Revised.", false)
+	checkFixed := func(_ *terraform.State) error {
+		m, found, err := c.GetAgentMCPServer(t.Context(), serverID)
+		if err != nil || !found || len(m.Tools) != 1 || string(m.Tools[0].Fixed) != fixed {
+			return fmt.Errorf("MCP fixed argument type or value changed: %v", err)
+		}
+		return nil
+	}
 	checkOverride := func(prompt string) resource.TestCheckFunc {
 		return func(_ *terraform.State) error {
 			v, err := c.GetTeamAgentScenario(t.Context(), team, scenarioID)
@@ -114,7 +124,7 @@ resource "onpager_team_agent_scenario_override" "test" {
 			if !found || m.Enabled || m.HasToken {
 				return fmt.Errorf("MCP server was not disabled or retained its token")
 			}
-			return nil
+			return checkFixed(nil)
 		},
 		Steps: []resource.TestStep{
 			{Config: initial, Check: resource.ComposeTestCheckFunc(
@@ -129,6 +139,8 @@ resource "onpager_team_agent_scenario_override" "test" {
 				resource.TestCheckNoResourceAttr(profile, "secrets.LLM_KEY"),
 				resource.TestCheckResourceAttr(mcp, "has_token", "true"),
 				checkOverride("Team prompt 1."),
+				resource.TestCheckResourceAttr(override, "profile_enabled", "true"),
+				resource.TestCheckResourceAttr(mcp, "tools.0.fixed_json", fixed), checkFixed,
 			)},
 			{Config: initial, PlanOnly: true},
 			{ResourceName: mcp, ImportState: true, ImportStateVerify: true, ImportStateVerifyIgnore: []string{"token_version"}},
@@ -139,6 +151,7 @@ resource "onpager_team_agent_scenario_override" "test" {
 				resource.TestCheckResourceAttr(mcp, "revision", "2"),
 				resource.TestCheckResourceAttr(profile, "revision", "2"),
 				checkOverride("Team prompt 2."),
+				resource.TestCheckResourceAttr(mcp, "tools.0.fixed_json", fixed), checkFixed,
 			)},
 			{Config: cfg(2, "Blocked.", true), ExpectError: regexp.MustCompile("agent_scenario_overrides_present")},
 			{Config: rotated, PlanOnly: true},
@@ -155,6 +168,84 @@ resource "onpager_team_agent_scenario_override" "test" {
 				}
 			}, Config: final, Check: resource.TestCheckResourceAttr(scenario, "revision", "4")},
 			{Config: final, PlanOnly: true},
+		},
+	})
+}
+
+// Keep the profile outside the Terraform graph so refresh cannot recreate
+// it when the administrator disables it before the team resets its prompt.
+func TestAccAgentDisabledProfileOverride(t *testing.T) {
+	team := os.Getenv("ONPAGER_ACC_AGENT_TEAM_ID")
+	if team == "" {
+		t.Skip("requires ONPAGER_ACC_AGENT_TEAM_ID for a disposable team")
+	}
+	c, prefix := routingAccSetup(t)
+	suffix := prefix[len(prefix)-12:]
+	profileID := "35dd4bc8-c8c1-4ce0-b81e-" + suffix
+	scenarioID := "bc52fdb7-5098-4ab9-842a-" + suffix
+	profile, err := c.SaveAgentProfile(t.Context(), client.AgentProfileInput{
+		AgentProfileSettings: client.AgentProfileSettings{ID: profileID, TeamID: &team, MaxTokens: 50000, MaxTools: 2, TimeoutSeconds: 60},
+		OpenCode:             json.RawMessage(`{"model":"office/local","default_agent":"oncall","agents":{"oncall":{"system":"Inspect {{ .Scenario }}"}},"providers":{"office":{"package":"@opencode/ai/providers/openai-compatible","env":["LLM_KEY"],"settings":{"baseURL":"https://model.invalid/v1"}}}}`),
+		Secrets:              map[string]string{"LLM_KEY": "synthetic-model-1"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	disabled := false
+	t.Cleanup(func() {
+		if !disabled {
+			if e := c.DisableAgentProfile(context.Background(), profileID, profile.Revision); e != nil {
+				t.Error(e)
+			}
+		}
+	})
+	shared := client.AgentScenario{Name: "tfacc_" + suffix, Enabled: true, Customizable: true, Profiles: []string{profileID}, Prompt: "Shared prompt.", ChatMode: "off"}
+	scenario, err := c.PutAgentScenario(t.Context(), scenarioID, shared)
+	if err != nil {
+		t.Fatal(err)
+	}
+	shared.Enabled, shared.Profiles, shared.Revision = false, []string{}, scenario.Revision
+	t.Cleanup(func() {
+		if _, e := c.PutAgentScenario(context.Background(), scenarioID, shared); e != nil {
+			t.Errorf("retire protected scenario: %v", e)
+		}
+	})
+	const addr = "onpager_team_agent_scenario_override.test"
+	config := routingAccHeader + fmt.Sprintf(`
+resource "onpager_team_agent_scenario_override" "test" {
+ team_id = %q
+ scenario_id = %q
+ prompt = "Stored instruction."
+}
+`, team, scenarioID)
+	disable := func() {
+		if err := c.DisableAgentProfile(t.Context(), profileID, profile.Revision); err != nil {
+			t.Fatal(err)
+		}
+		disabled = true
+		if _, err := c.PutAgentScenario(t.Context(), scenarioID, shared); err == nil || !strings.Contains(err.Error(), "agent_scenario_overrides_present") {
+			t.Fatalf("expected protected shared publication to fail: %v", err)
+		}
+	}
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: routingAccFactories(),
+		Steps: []resource.TestStep{
+			{Config: config, Check: resource.TestCheckResourceAttr(addr, "profile_enabled", "true")},
+			{PreConfig: disable, Config: config, Check: resource.ComposeTestCheckFunc(
+				resource.TestCheckResourceAttr(addr, "prompt", "Stored instruction."),
+				resource.TestCheckResourceAttr(addr, "profile_enabled", "false"),
+				resource.TestCheckResourceAttr(addr, "override_revision", "1"))},
+			{Config: config, PlanOnly: true},
+			{ResourceName: addr, ImportState: true, ImportStateVerify: true},
+			{Config: strings.Replace(config, "Stored instruction.", "Edited.", 1), ExpectError: regexp.MustCompile("Team instruction cannot be written")},
+			{Config: config, PlanOnly: true},
+		},
+		CheckDestroy: func(_ *terraform.State) error {
+			v, e := c.GetTeamAgentScenario(t.Context(), team, scenarioID)
+			if e != nil || v.ProfileEnabled || !v.Inherited || v.Prompt != "" || v.Revision != scenario.Revision || v.OverrideRevision != 2 {
+				return fmt.Errorf("reset did not preserve the disabled binding and restore inheritance: %v", e)
+			}
+			return nil
 		},
 	})
 }

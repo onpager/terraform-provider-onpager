@@ -37,19 +37,21 @@ variable "scenario_id" {
 
 - `prompt` (String, Sensitive) Team instructions, 1–8192 UTF-8 bytes with at least one non-whitespace character. Terraform stores the exact text in sensitive state. Do not include credentials. Remove the resource to restore inheritance.
 - `scenario_id` (String) Shared enabled scenario that permits team customization. Changing this UUID replaces the override. Must be a nonzero canonical lowercase UUID.
-- `team_id` (String) Team with an enabled profile assigned to the scenario. Changing this UUID replaces the override. Must be a nonzero canonical lowercase UUID.
+- `team_id` (String) Team with a profile assigned to the scenario. Creating or editing the prompt requires an enabled profile. Changing this UUID replaces the override. Must be a nonzero canonical lowercase UUID.
 
 ### Read-Only
 
 - `id` (String) Stable team_uuid/scenario_uuid identity, also used for import.
 - `override_revision` (Number) Revision of the team prompt. Update and reset use the saved revision. A stale shared or team revision returns HTTP 409.
+- `profile_enabled` (Boolean) Whether the assigned profile is enabled. A disabled profile still allows reading, importing and resetting an existing instruction. Terraform never activates the profile through this resource.
 - `revision` (Number) Shared scenario revision used together with override_revision to guard each team write.
 
 ## Import
 
 Import an explicit team prompt with `team_uuid/scenario_uuid`. An inherited
-prompt cannot be imported. Import and refresh read only the matching scenario
-through an exact UUID filter on `GET /v1/teams/{team_id}/agent/scenarios`.
+prompt cannot be imported. Import and refresh use the stored binding at
+`GET /v1/teams/{team_id}/agent/scenarios/{id}`, including when the assigned
+profile is disabled.
 
 Use an `import` block.
 
@@ -69,7 +71,8 @@ terraform import onpager_team_agent_scenario_override.example 11111111-1111-4111
 ## Ownership and concurrency
 
 Configure one resource per team and scenario. The shared scenario must be
-enabled, allow customization and bind an enabled profile belonging to the team.
+enabled, allow customization and bind a profile belonging to the team.
+Creating or editing an instruction requires an enabled profile.
 When both resources are managed together, set `scenario_id` to the shared
 scenario's `id` so Terraform can reset the override before retiring the scenario.
 
@@ -87,12 +90,17 @@ then publish the shared change. Recreate overrides as needed afterward.
 
 ## Visibility and state
 
-Reset overrides **before disabling a profile**. An already disabled profile
-can hide an override that still blocks shared publication. Restore the original
-profile before trying to read or reset that prompt. A missing assignment in the
-team view cannot confirm removal, so the provider reports an error and keeps
-state. Only a complete response with `inherited = true` confirms absence.
-HTTP errors, transport failures and malformed reads also retain state.
+Disabling a profile leaves its team's instruction in place and continues
+to block protected publication. When `profile_enabled = false`, the team
+can read, import or reset the instruction without enabling the profile.
+A nonempty edit to a disabled profile returns HTTP 404. The provider keeps
+the saved instruction on failed reads and writes. If the direct read returns
+HTTP 404, check the team, scenario and assignment.
+
+A complete read with `inherited = true` confirms that the override is absent.
+Control omits the prompt in this case. After an uncertain reset, the provider
+checks for inheritance, the original shared revision and the next team
+revision. It never repeats the reset against a newer binding.
 
 Terraform stores the explicit team prompt in sensitive state. Protect plan and
 state files and keep credentials out of instructions. Control limits the

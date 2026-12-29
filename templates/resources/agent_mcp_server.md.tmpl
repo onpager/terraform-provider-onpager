@@ -57,16 +57,22 @@ fixed arguments. Terraform stores these fields in state.
 
 ## Fixed arguments and numeric precision
 
-Control decodes numbers in `fixed_json` as double-precision floating-point
-values. For example, it would store `9007199254740993` as `9007199254740992`.
-The provider rejects any number that would lose precision before sending the
-request, including numbers in nested objects and arrays. Equivalent spellings
-such as `1.0` and `1` compare equal during refresh.
+Use Control with exact JSON number support for MCP tools. The provider
+preserves large integer IDs, decimal values and exponents in `fixed_json`,
+including nested objects and arrays. For example, `9007199254740993` is a
+number and `"9007199254740993"` is a string. The tool's schema determines
+which type to use. Duplicate keys are invalid at any level.
 
-Import and refresh preserve numbers returned by Control. If a stored definition
-contains a number that Control cannot write back exactly, a full update or
-destroy that includes it fails and retains state. Correct the affected tool
-arguments in configuration and apply the change before destroying the server.
+For precise literals, supply the JSON object directly as a string.
+
+```terraform
+fixed_json = "{\"source_id\":9007199254740993,\"limits\":[0.1234567890123456789,1e-40]}"
+```
+
+Refresh preserves the configured spelling for equivalent values such as
+`1.0` and `1`. A changed digit is visible in the plan. If an earlier
+Control release rounded a value, verify it against the original configuration
+before applying. The provider cannot recover digits missing from the server.
 
 ## Lifecycle
 

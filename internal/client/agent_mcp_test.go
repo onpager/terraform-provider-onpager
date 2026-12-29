@@ -116,17 +116,11 @@ func TestAgentMCPServerInvalidWritesAreLocal(t *testing.T) {
 	}
 }
 
-func TestAgentMCPServerRejectsLossyArgumentsBeforeWrite(t *testing.T) {
-	for name, tc := range map[string]struct {
-		value string
-		lossy bool
-	}{
-		"large source id":  {`{"source_id":9007199254740993}`, true},
-		"nested array":     {`{"filters":[1,{"selection":[-9007199254740993]}]}`, true},
-		"precise fraction": {`{"n":0.10000000000000001}`, true},
-		"overflow":         {`{"n":1e999999999}`, true},
-		"underflow":        {`{"n":1e-999999999}`, true},
-		"safe exponents":   {`{"n":[1.0,1e1,0.1,9007199254740992,"9007199254740993"]}`, false},
+func TestAgentMCPServerWritesExactArguments(t *testing.T) {
+	for name, value := range map[string]string{
+		"large source id":       `{"source_id":9007199254740993}`,
+		"nested array":          `{"filters":[1,{"selection":[-9007199254740993,0.1234567890123456789,1e-40,"9007199254740993"]}]}`,
+		"outside float64 range": `{"n":[1e400,1e-400]}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			calls := 0
@@ -135,18 +129,14 @@ func TestAgentMCPServerRejectsLossyArgumentsBeforeWrite(t *testing.T) {
 				var in struct {
 					Tools []client.AgentMCPTool `json:"tools"`
 				}
-				if json.NewDecoder(q.Body).Decode(&in) != nil || len(in.Tools) != 1 || string(in.Tools[0].Fixed) != tc.value {
+				if q.Method != "PUT" || json.NewDecoder(q.Body).Decode(&in) != nil || len(in.Tools) != 1 || string(in.Tools[0].Fixed) != value {
 					t.Error("changed fixed arguments on the wire")
 				}
 				fmt.Fprint(w, `{"revision":1}`)
 			})
-			in := client.AgentMCPServerWrite{Name: "obs", URL: "https://obs.invalid/mcp", Tools: []client.AgentMCPTool{{Name: "logs", Description: "Search logs", Fixed: json.RawMessage(tc.value)}}}
-			_, err := c.PutAgentMCPServer(t.Context(), teamID, in)
-			if tc.lossy && (err == nil || calls != 0 || !strings.Contains(err.Error(), "fixed_json")) {
-				t.Fatal("lossy number must be rejected before PUT")
-			}
-			if !tc.lossy && (err != nil || calls != 1) {
-				t.Fatal("safe numeric representation rejected", err)
+			in := client.AgentMCPServerWrite{Name: "obs", URL: "https://obs.invalid/mcp", Tools: []client.AgentMCPTool{{Name: "logs", Description: "Search logs", Fixed: json.RawMessage(value)}}}
+			if _, err := c.PutAgentMCPServer(t.Context(), teamID, in); err != nil || calls != 1 {
+				t.Fatal("valid JSON numbers rejected", err)
 			}
 		})
 	}

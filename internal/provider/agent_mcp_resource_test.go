@@ -253,7 +253,7 @@ func TestAgentMCPServerReadOnlyConfirmedAbsenceRemovesState(t *testing.T) {
 	}
 }
 
-func TestAgentMCPServerConfigRejectsLossyArgumentsWithUnknownToken(t *testing.T) {
+func TestAgentMCPServerConfigAllowsExactArgumentsWithUnknownToken(t *testing.T) {
 	r := onpager.NewAgentMCPServerResource()
 	s := configuredResource(t, r, func(http.ResponseWriter, *http.Request) { t.Error("validation made a request") })
 	v := agentMCPValues()
@@ -264,24 +264,34 @@ func TestAgentMCPServerConfigRejectsLossyArgumentsWithUnknownToken(t *testing.T)
 	}
 	var result resource.ValidateConfigResponse
 	r.(resource.ResourceWithValidateConfig).ValidateConfig(t.Context(), resource.ValidateConfigRequest{Config: tfsdk.Config{Schema: s, Raw: cfg.Raw}}, &result)
-	if !result.Diagnostics.HasError() {
-		t.Fatal("validation ignored a known lossy tool argument")
+	if result.Diagnostics.HasError() {
+		t.Fatal("valid precise number rejected", result.Diagnostics)
 	}
 }
 
-func TestAgentMCPServerRefreshPreservesExactNumbersAndProtectsDestroy(t *testing.T) {
+func TestAgentMCPServerRefreshAndDestroyPreserveExactNumbers(t *testing.T) {
 	for name, tc := range map[string]struct {
 		prior, observed, want string
-		blocksDestroy         bool
 	}{
-		"equivalent":      {`{"n":[1.0,1e1]}`, `{"n":[1,10]}`, `{"n":[1.0,1e1]}`, false},
-		"new exact value": {`{"n":9007199254740992}`, `{"n":9007199254740993}`, `{"n":9007199254740993}`, true},
+		"equivalent":      {`{"n":[1.0,1e1]}`, `{"n":[1,10]}`, `{"n":[1.0,1e1]}`},
+		"new exact value": {`{"n":9007199254740992}`, `{"n":9007199254740993}`, `{"n":9007199254740993}`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := onpager.NewAgentMCPServerResource()
+			writes := 0
 			s := configuredResource(t, r, func(w http.ResponseWriter, q *http.Request) {
 				if q.Method != "GET" {
-					t.Error("unsafe number must prevent writing the entire definition")
+					writes++
+					var request struct {
+						Tools []struct {
+							Fixed json.RawMessage `json:"fixed"`
+						} `json:"tools"`
+						Enabled *bool `json:"enabled"`
+					}
+					if q.Method != "PUT" || json.NewDecoder(q.Body).Decode(&request) != nil || request.Enabled == nil || *request.Enabled || len(request.Tools) == 0 || string(request.Tools[0].Fixed) != tc.want {
+						t.Error("destroy must disable the server and preserve its exact JSON numbers")
+					}
+					fmt.Fprint(w, `{"revision":8}`)
 					return
 				}
 				fmt.Fprint(w, strings.Replace(agentMCPPage, `{"a":true,"z":9007199254740992}`, tc.observed, 1))
@@ -298,12 +308,10 @@ func TestAgentMCPServerRefreshPreservesExactNumbersAndProtectsDestroy(t *testing
 			if read.Diagnostics.HasError() || got.ValueString() != tc.want {
 				t.Fatal("lost spelling or exact numeric drift", read.Diagnostics)
 			}
-			if tc.blocksDestroy {
-				del := resource.DeleteResponse{State: read.State}
-				r.Delete(t.Context(), resource.DeleteRequest{State: read.State}, &del)
-				if !del.Diagnostics.HasError() || !del.State.Raw.Equal(read.State.Raw) {
-					t.Fatal("destroy of a lossy definition lost state")
-				}
+			del := resource.DeleteResponse{State: read.State}
+			r.Delete(t.Context(), resource.DeleteRequest{State: read.State}, &del)
+			if del.Diagnostics.HasError() || writes != 1 {
+				t.Fatal("could not disable server with exact arguments", del.Diagnostics)
 			}
 		})
 	}

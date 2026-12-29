@@ -1,15 +1,11 @@
 package client
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
-	"encoding/json/jsontext"
 	"errors"
-	"io"
 	"net/http"
 	"regexp"
-	"strconv"
 	"strings"
 )
 
@@ -52,38 +48,9 @@ func validAgentToken(value string) bool {
 	return len(value) <= 4096 && !strings.ContainsFunc(value, func(r rune) bool { return r < 33 || r > 126 })
 }
 
+// Keep fixed arguments as raw JSON on both reads and full replacements.
+// Decoding them through float64 would alter integer IDs and decimal values.
 func (v AgentMCPServerWrite) Validate() error {
-	if err := v.validateDefinition(); err != nil {
-		return err
-	}
-	for _, tool := range v.Tools {
-		if tool.Fixed != nil && !agentMCPNumbersRoundTrip(tool.Fixed) {
-			return errors.New("MCP tool fixed_json contains a number that Control cannot preserve exactly. Use values that survive a float64 round trip")
-		}
-	}
-	return nil
-}
-
-// Control decodes fixed arguments into map[string]any on PUT. Check each
-// numeric token against the stored representation without altering the input.
-func agentMCPNumbersRoundTrip(raw json.RawMessage) bool {
-	d := jsontext.NewDecoder(bytes.NewReader(raw))
-	for {
-		token, err := d.ReadToken()
-		if err != nil {
-			return err == io.EOF
-		}
-		if token.Kind() == jsontext.KindNumber {
-			number := token.String()
-			f, err := strconv.ParseFloat(number, 64)
-			if err != nil || !agentNumbersEqual(number, strconv.FormatFloat(f, 'g', -1, 64)) {
-				return false
-			}
-		}
-	}
-}
-
-func (v AgentMCPServerWrite) validateDefinition() error {
 	if !agentMCPName.MatchString(v.Name) {
 		return errors.New("MCP server name must match ^[a-z][a-z0-9_]{0,15}$")
 	}
@@ -130,7 +97,7 @@ func (c *Client) GetAgentMCPServer(ctx context.Context, id string) (AgentMCPServ
 	}
 	out := row.AgentMCPServer
 	out.Enabled, out.HasToken = *row.Enabled, *row.HasToken
-	if err := (AgentMCPServerWrite{Name: out.Name, URL: out.URL, Revision: out.Revision, Tools: out.Tools}).validateDefinition(); err != nil {
+	if err := (AgentMCPServerWrite{Name: out.Name, URL: out.URL, Revision: out.Revision, Tools: out.Tools}).Validate(); err != nil {
 		return AgentMCPServer{}, false, err
 	}
 	return out, true, nil

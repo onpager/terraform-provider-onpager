@@ -12,7 +12,8 @@ discover models or tools, or send a request to the model or the MCP server.
 
 ## Prepare access
 
-Use a Control release that accepts `protect_overrides` for shared scenarios.
+Use a Control release that supports `protect_overrides`, the direct team
+instruction read and exact JSON numbers for MCP tools.
 Grant `agent.global.configure` to a trusted deployment identity for global
 configuration. A human with `agent.global.manage` can also manage these
 settings. Grant `agent.manage` on the target team separately to manage its
@@ -49,9 +50,9 @@ replaces the shared instruction for this team.
   First remove the relevant override resources and apply to restore inheritance.
   Have the owners of any other overrides restore inheritance as well. Then apply
   the shared change. Recreate team instructions only after reviewing the new base.
-- Keep the assigned profile enabled until its team has reset the instruction.
-  If a disabled profile hides an override, the provider retains state and reports
-  the missing binding. A hidden override can still block publication.
+- Disabling a profile leaves its team instruction in place. The team can
+  still import and reset the override while `profile_enabled = false`.
+  Adding or editing an instruction requires an enabled profile.
 - Destroy resets the team instruction, disables and detaches the shared scenario,
   disables the profile and clears its configuration, then disables the MCP server
   and clears its token. Review other users of a shared server before retiring it.

@@ -359,11 +359,13 @@ Additional fixtures and opt-in coverage:
   and mappings. The test deletes its group and mapping. Inactive users and
   service accounts remain after cleanup.
 - Set `ONPAGER_ACC_AGENT_TEAM_ID` to an active disposable team UUID for
-  `TestAccAgentConfiguration`. Grant `agent.global.configure` and grant
-  `agent.manage` on that team. The test uses unique server and scenario names,
-  synthetic credentials and reserved endpoints. It tests protected publication,
-  import, rotation, drift and retirement without calling a model or MCP server.
-  Disabled server and scenario records remain after cleanup.
+  `TestAccAgentConfiguration` and `TestAccAgentDisabledProfileOverride`.
+  Grant `agent.global.configure` for the tenant and `agent.manage` for
+  the team. The tests use unique names, synthetic
+  credentials and reserved endpoints. They cover exact JSON numbers throughout
+  the MCP server lifecycle, import, rotation, drift, protected publication and
+  resetting a team instruction after profile disable. Neither test calls a
+  model or MCP server. Disabled server and scenario records remain after cleanup.
 - Team responder-policy and guard-policy acceptance uses fresh test-owned teams,
   explicit read/publish grants, an existing active user fixture and an owned
   user/wait escalation chain. It covers both importance slots, source-chain

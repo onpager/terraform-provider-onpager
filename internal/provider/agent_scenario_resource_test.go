@@ -19,7 +19,8 @@ import (
 
 const scenarioID = "33333333-3333-4333-8333-333333333333"
 const scenarioPair = fTeam + "/" + scenarioID
-const scenarioOption = `{"id":"` + scenarioID + `","name":"db","revision":7,"customizable":true,"override_revision":3,"inherited":false,"prompt":"Team prompt."}`
+const scenarioInstruction = `{"id":"` + scenarioID + `","profile_enabled":true,"revision":7,"customizable":true,"override_revision":3,"inherited":false,"prompt":"Team prompt."}`
+const scenarioInherited = `{"id":"` + scenarioID + `","profile_enabled":true,"revision":7,"customizable":true,"override_revision":3,"inherited":true}`
 
 func sharedScenarioValues() map[string]attr.Value {
 	return map[string]attr.Value{
@@ -34,7 +35,7 @@ func sharedScenarioValues() map[string]attr.Value {
 func teamScenarioValues() map[string]attr.Value {
 	return map[string]attr.Value{
 		"id": types.StringValue(scenarioPair), "team_id": types.StringValue(fTeam), "scenario_id": types.StringValue(scenarioID),
-		"revision": types.Int64Value(7), "override_revision": types.Int64Value(3), "prompt": types.StringValue("Team prompt."),
+		"profile_enabled": types.BoolValue(true), "revision": types.Int64Value(7), "override_revision": types.Int64Value(3), "prompt": types.StringValue("Team prompt."),
 	}
 }
 
@@ -141,11 +142,12 @@ func TestTeamAgentScenarioOverrideGuardAndCAS(t *testing.T) {
 		writes     int
 		wantError  bool
 	}{
-		{"existing", scenarioOption, 0, true},
+		{"existing", scenarioInstruction, 0, true},
 		{"not visible", "", 0, true},
-		{"customization disabled", strings.Replace(strings.Replace(scenarioOption, `"inherited":false`, `"inherited":true`, 1), `"customizable":true`, `"customizable":false`, 1), 0, true},
-		{"after reset", strings.Replace(scenarioOption, `"inherited":false`, `"inherited":true`, 1), 1, false},
-		{"concurrent change", strings.Replace(scenarioOption, `"inherited":false`, `"inherited":true`, 1), 1, true},
+		{"profile disabled", strings.Replace(scenarioInherited, `"profile_enabled":true`, `"profile_enabled":false`, 1), 0, true},
+		{"customization disabled", strings.Replace(scenarioInherited, `"customizable":true`, `"customizable":false`, 1), 0, true},
+		{"after reset", scenarioInherited, 1, false},
+		{"concurrent change", scenarioInherited, 1, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := onpager.NewTeamAgentScenarioOverrideResource()
@@ -153,7 +155,10 @@ func TestTeamAgentScenarioOverrideGuardAndCAS(t *testing.T) {
 			s := configuredResource(t, r, func(w http.ResponseWriter, q *http.Request) {
 				if q.Method == "GET" {
 					reads++
-					fmt.Fprintf(w, `{"items":[%s],"has_more":false}`, tc.item)
+					if q.URL.RequestURI() != "/v1/teams/"+fTeam+"/agent/scenarios/"+scenarioID {
+						t.Error("expected direct team instruction read")
+					}
+					fmt.Fprint(w, tc.item)
 					return
 				}
 				writes++
@@ -172,6 +177,7 @@ func TestTeamAgentScenarioOverrideGuardAndCAS(t *testing.T) {
 				t.Fatal("unprotected team prompt")
 			}
 			v := teamScenarioValues()
+			v["profile_enabled"] = types.BoolUnknown()
 			v["id"], v["revision"], v["override_revision"] = types.StringUnknown(), types.Int64Unknown(), types.Int64Unknown()
 			resp := resource.CreateResponse{State: tfsdk.State{Schema: s}}
 			r.Create(t.Context(), resource.CreateRequest{Plan: scenarioPlan(t, s, v)}, &resp)
@@ -243,8 +249,9 @@ func TestAgentScenarioReadAndImport(t *testing.T) {
 		{"shared", `{"id":"` + scenarioID + `","name":"db","chat_mode":"off","revision":7,"enabled":true,"customizable":true,"profiles":["` + fService + `"],"prompt":"Shared prompt."}`, 200, false, false, false},
 		{"missing shared", "", 200, false, true, false},
 		{"shared forbidden", "", 403, false, false, true},
-		{"team", scenarioOption, 200, true, false, false},
-		{"inherited", strings.Replace(scenarioOption, `"inherited":false`, `"inherited":true`, 1), 200, true, true, false},
+		{"team", scenarioInstruction, 200, true, false, false},
+		{"disabled profile", strings.Replace(scenarioInstruction, `"profile_enabled":true`, `"profile_enabled":false`, 1), 200, true, false, false},
+		{"inherited", scenarioInherited, 200, true, true, false},
 		{"hidden", "", 200, true, false, true},
 		{"team forbidden", "", 403, true, false, true},
 		{"team not found", "", 404, true, false, true},
@@ -254,10 +261,21 @@ func TestAgentScenarioReadAndImport(t *testing.T) {
 			r, id, v := onpager.NewAgentScenarioResource(), scenarioID, sharedScenarioValues()
 			if tc.team {
 				r, id, v = onpager.NewTeamAgentScenarioOverrideResource(), scenarioPair, teamScenarioValues()
+				if tc.name == "disabled profile" {
+					v["profile_enabled"] = types.BoolValue(false)
+				}
 			}
 			calls := 0
 			s := configuredResource(t, r, func(w http.ResponseWriter, q *http.Request) {
 				calls++
+				if tc.team {
+					if q.Method != "GET" || q.URL.RequestURI() != "/v1/teams/"+fTeam+"/agent/scenarios/"+scenarioID {
+						t.Error("expected direct team instruction read")
+					}
+					w.WriteHeader(tc.status)
+					fmt.Fprint(w, tc.item)
+					return
+				}
 				if q.Method != "GET" || !strings.Contains(q.URL.Query().Get("filter"), scenarioID) {
 					t.Error("unexpected request during read")
 				}
@@ -327,5 +345,47 @@ func TestAgentScenarioValidation(t *testing.T) {
 	resp.State.GetAttribute(t.Context(), path.Root("prompt"), &saved)
 	if saved.ValueString() != "Team prompt." {
 		t.Fatal("invalid update changed prompt")
+	}
+}
+
+func TestTeamAgentScenarioOverrideReconcilesUncertainReset(t *testing.T) {
+	confirmed := strings.Replace(scenarioInherited, `"override_revision":3`, `"override_revision":4`, 1)
+	for _, tc := range []struct {
+		name, body string
+		ok         bool
+	}{
+		{"reset", confirmed, true},
+		{"new binding", strings.Replace(confirmed, `"revision":7`, `"revision":8`, 1), false},
+		{"old revision", scenarioInherited, false},
+		{"still explicit", scenarioInstruction, false},
+		{"failed read", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := onpager.NewTeamAgentScenarioOverrideResource()
+			calls := 0
+			s := configuredResource(t, r, func(w http.ResponseWriter, q *http.Request) {
+				calls++
+				if q.URL.RequestURI() != "/v1/teams/"+fTeam+"/agent/scenarios/"+scenarioID {
+					t.Error("wrong route")
+				}
+				if calls == 1 && q.Method == "PUT" {
+					panic(http.ErrAbortHandler)
+				}
+				if calls != 2 || q.Method != "GET" {
+					t.Error("expected one read and no replay")
+				}
+				if tc.body == "" {
+					w.WriteHeader(403)
+					return
+				}
+				fmt.Fprint(w, tc.body)
+			})
+			before := valueState(t, s, teamScenarioValues())
+			resp := resource.DeleteResponse{State: before}
+			r.Delete(t.Context(), resource.DeleteRequest{State: before}, &resp)
+			if calls != 2 || resp.Diagnostics.HasError() == tc.ok || !tc.ok && !resp.State.Raw.Equal(before.Raw) {
+				t.Error("unexpected reconciliation", calls, resp.Diagnostics)
+			}
+		})
 	}
 }

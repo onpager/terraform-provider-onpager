@@ -22,9 +22,10 @@ type AgentScenario struct {
 	ChatMode     string   `json:"chat_mode"`
 }
 
-// TeamAgentScenario represents a visible binding. Only an explicit override
+// TeamAgentScenario represents a stored binding, even on a disabled profile. Only an explicit override
 // has a prompt that the team resource owns.
 type TeamAgentScenario struct {
+	ProfileEnabled   bool
 	Revision         int64
 	OverrideRevision int64
 	Customizable     bool
@@ -98,34 +99,36 @@ func (c *Client) PutAgentScenario(ctx context.Context, id string, in AgentScenar
 }
 
 func (c *Client) GetTeamAgentScenario(ctx context.Context, team, id string) (TeamAgentScenario, error) {
-	if !validResponseID(team) {
-		return TeamAgentScenario{}, errors.New("invalid investigation scenario team UUID")
+	if !validResponseID(team) || !validResponseID(id) {
+		return TeamAgentScenario{}, errors.New("invalid investigation scenario or team UUID")
 	}
-	raw, found, err := agentItem(ctx, c, teamPath(team)+"/agent/scenarios", id)
+	// The effective scenario list omits disabled profiles, including bindings
+	// that own a team instruction and still block protected publication.
+	raw, status, err := c.unversionedJSONRequest(ctx, http.MethodGet, teamPath(team)+"/agent/scenarios/"+id, nil)
 	if err != nil {
 		return TeamAgentScenario{}, err
 	}
-	if !found {
-		// Only enabled profiles are visible. A disabled one can still hold an
-		// override and block a protected publication of the shared scenario.
-		return TeamAgentScenario{}, errors.New("the team scenario is unavailable. Check that the scenario and its assigned team profile are enabled. A hidden override may still exist")
-	}
 	var wire struct {
-		Name             string `json:"name"`
-		Revision         int64  `json:"revision"`
-		OverrideRevision *int64 `json:"override_revision"`
-		Customizable     *bool  `json:"customizable"`
-		Inherited        *bool  `json:"inherited"`
-		Prompt           string `json:"prompt"`
+		ID               string          `json:"id"`
+		Revision         int64           `json:"revision"`
+		OverrideRevision *int64          `json:"override_revision"`
+		Customizable     *bool           `json:"customizable"`
+		ProfileEnabled   *bool           `json:"profile_enabled"`
+		Inherited        *bool           `json:"inherited"`
+		Prompt           json.RawMessage `json:"prompt"`
 	}
-	if json.Unmarshal(raw, &wire) != nil || !ValidAgentScenarioName(wire.Name) || !ValidAgentPrompt(wire.Prompt) ||
-		wire.Revision < 1 || wire.Customizable == nil || wire.Inherited == nil || wire.OverrideRevision == nil || *wire.OverrideRevision < 0 ||
-		!*wire.Inherited && (*wire.OverrideRevision == 0 || !*wire.Customizable) {
-		return TeamAgentScenario{}, errors.New("OnPager returned an incomplete or invalid team investigation scenario")
+	if status != http.StatusOK || !ValidAgentJSONObject(string(raw)) || json.Unmarshal(raw, &wire) != nil || wire.ID != id ||
+		wire.Revision < 1 || wire.OverrideRevision == nil || *wire.OverrideRevision < 0 ||
+		wire.Customizable == nil || wire.ProfileEnabled == nil || wire.Inherited == nil {
+		return TeamAgentScenario{}, errors.New("OnPager returned an incomplete or invalid team scenario binding")
 	}
-	out := TeamAgentScenario{Revision: wire.Revision, OverrideRevision: *wire.OverrideRevision, Customizable: *wire.Customizable, Inherited: *wire.Inherited}
-	if !out.Inherited {
-		out.Prompt = wire.Prompt
+	out := TeamAgentScenario{Revision: wire.Revision, OverrideRevision: *wire.OverrideRevision, Customizable: *wire.Customizable, ProfileEnabled: *wire.ProfileEnabled, Inherited: *wire.Inherited}
+	if out.Inherited {
+		if len(wire.Prompt) != 0 {
+			return TeamAgentScenario{}, errors.New("OnPager returned a prompt for an inherited team scenario")
+		}
+	} else if out.OverrideRevision == 0 || !out.Customizable || json.Unmarshal(wire.Prompt, &out.Prompt) != nil || !ValidAgentPrompt(out.Prompt) {
+		return TeamAgentScenario{}, errors.New("OnPager returned an invalid explicit team instruction")
 	}
 	return out, nil
 }

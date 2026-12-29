@@ -53,7 +53,8 @@ func TestAgentScenarioPublicationProtectsEveryRevision(t *testing.T) {
 
 func TestAgentScenarioReadOnlyTrustsCompleteViews(t *testing.T) {
 	shared := `{"id":"` + scenarioUUID + `","name":"db","chat_mode":"off","revision":4,"enabled":false,"customizable":true,"prompt":"Inspect.","profiles":[]}`
-	team := `{"id":"` + scenarioUUID + `","name":"db","revision":4,"customizable":true,"override_revision":2,"prompt":"Inspect.","inherited":false}`
+	team := `{"id":"` + scenarioUUID + `","revision":4,"customizable":true,"profile_enabled":true,"override_revision":2,"prompt":"Inspect.","inherited":false}`
+	inherited := strings.Replace(team, `"prompt":"Inspect.","inherited":false`, `"inherited":true`, 1)
 	for _, tc := range []struct {
 		name, item  string
 		team, valid bool
@@ -66,7 +67,13 @@ func TestAgentScenarioReadOnlyTrustsCompleteViews(t *testing.T) {
 		{"invalid profile id", strings.Replace(shared, "[]", `["bad"]`, 1), false, false},
 		{"duplicate profile", strings.Replace(shared, "[]", `["`+scenarioProfile+`","`+scenarioProfile+`"]`, 1), false, false},
 		{"team override", team, true, true},
-		{"team inherited", strings.Replace(team, "false", "true", 1), true, true},
+		{"team inherited", inherited, true, true},
+		{"disabled profile", strings.Replace(team, `"profile_enabled":true`, `"profile_enabled":false`, 1), true, true},
+		{"wrong ID", strings.Replace(team, scenarioUUID, scenarioProfile, 1), true, false},
+		{"duplicate key", strings.Replace(team, `"revision":4`, `"revision":3,"revision":4`, 1), true, false},
+		{"missing profile flag", strings.Replace(team, `"profile_enabled":true,`, "", 1), true, false},
+		{"inherited with text", strings.Replace(team, "false", "true", 1), true, false},
+		{"inherited with null prompt", strings.Replace(inherited, `"inherited":true`, `"inherited":true,"prompt":null`, 1), true, false},
 		{"no inheritance flag", strings.Replace(team, `,"inherited":false`, "", 1), true, false},
 		{"no override revision", strings.Replace(team, `"override_revision":2,`, "", 1), true, false},
 		{"no override revision yet", strings.Replace(team, `"override_revision":2`, `"override_revision":0`, 1), true, false},
@@ -77,7 +84,12 @@ func TestAgentScenarioReadOnlyTrustsCompleteViews(t *testing.T) {
 			s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				route := "/v1/agent/scenarios"
 				if tc.team {
-					route = "/v1/teams/" + scenarioTeam + "/agent/scenarios"
+					route = "/v1/teams/" + scenarioTeam + "/agent/scenarios/" + scenarioUUID
+					if r.Method != "GET" || r.URL.Path != route || r.URL.RawQuery != "" {
+						t.Error("expected direct team instruction read")
+					}
+					fmt.Fprint(w, tc.item)
+					return
 				}
 				if r.Method != "GET" || r.URL.Path != route || !strings.Contains(r.URL.Query().Get("filter"), scenarioUUID) {
 					t.Error("expected exact scenario read")
@@ -90,7 +102,7 @@ func TestAgentScenarioReadOnlyTrustsCompleteViews(t *testing.T) {
 			if tc.team {
 				var out TeamAgentScenario
 				out, err = c.GetTeamAgentScenario(t.Context(), scenarioTeam, scenarioUUID)
-				if err == nil && (out.Revision != 4 || out.OverrideRevision != 2 || !out.Customizable || out.Inherited != (tc.name == "team inherited")) {
+				if err == nil && (out.Revision != 4 || out.OverrideRevision != 2 || !out.Customizable || out.Inherited != (tc.name == "team inherited") || out.Inherited != (out.Prompt == "") || out.ProfileEnabled != (tc.name != "disabled profile")) {
 					t.Error("incorrect team revisions or inheritance")
 				}
 			} else {
