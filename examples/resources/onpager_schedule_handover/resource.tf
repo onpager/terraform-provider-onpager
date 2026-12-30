@@ -1,6 +1,21 @@
 resource "onpager_schedule_handover" "example" {
-  team_id            = "11111111-1111-4111-8111-111111111111"
-  schedule_id        = "22222222-2222-4222-8222-222222222222"
+  team_id            = var.team_id
+  schedule_id        = var.schedule_id
+  oncall_channel_ids = [var.team_channel_id]
   enabled            = false
-  oncall_channel_ids = []
+}
+
+variable "team_id" {
+  description = "UUID of the team that owns the schedule and channel."
+  type        = string
+}
+
+variable "schedule_id" {
+  description = "Schedule UUID."
+  type        = string
+}
+
+variable "team_channel_id" {
+  description = "UUID of a team channel with oncall enabled."
+  type        = string
 }

@@ -16,17 +16,16 @@ import (
 
 func TestProvisionDeliveryTargetTerraformLifecycle(t *testing.T) {
 	const address = "onpager_delivery_target.team"
-	const catalog = "onpager_team_alert_channel.warning"
+
 	const imported = "66666666-6666-4666-8666-666666666666"
 	const first = "77777777-7777-4777-8777-777777777777"
 	const second = "88888888-8888-4888-8888-888888888888"
-	const bindingID = "99999999-9999-4999-8999-999999999999"
+
 	const targets = "/v1/delivery/targets"
-	const bindings = "/v1/teams/" + fTeam + "/alert-channels"
 
 	var mu sync.Mutex
 	enabled := map[string]bool{imported: true}
-	bound := ""
+
 	var writes []string
 	header := provisionDeliveryFixture(t, func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
@@ -84,26 +83,9 @@ func TestProvisionDeliveryTargetTerraformLifecycle(t *testing.T) {
 			writes = append(writes, "disable "+target)
 			w.WriteHeader(204)
 			return
-		case (r.Method == "POST" && r.URL.Path == bindings) || (r.Method == "PUT" && r.URL.Path == bindings+"/"+bindingID):
-			id, ok := body["target_id"].(string)
-			if !ok || len(body) != 2 || body["channel_id"] != fService || !enabled[id] {
-				t.Error("binding did not reference the enabled target of its configured channel")
-				w.WriteHeader(422)
-				return
-			}
-			bound = id
-		case r.Method == "GET" && r.URL.Path == bindings+"/"+bindingID && bound != "":
-		case r.Method == "DELETE" && r.URL.Path == bindings+"/"+bindingID && bound != "":
-			bound = ""
-			w.WriteHeader(204)
-			return
 		default:
 			t.Errorf("unexpected operation %s %s", r.Method, r.URL.Path)
 			w.WriteHeader(400)
-			return
-		}
-		if strings.HasPrefix(r.URL.Path, bindings) {
-			fmt.Fprintf(w, `{"id":%q,"channel_id":%q,"target_id":%q,"unavailable":%t}`, bindingID, fService, bound, !enabled[bound])
 			return
 		}
 		if r.Method == "POST" {
@@ -116,7 +98,7 @@ resource "onpager_delivery_target" "team" {
  channel_id = %q
 }
 `, fService)
-	config := func(name string, on, binding bool) string {
+	config := func(name string, on bool) string {
 		hcl := header + fmt.Sprintf(`
 resource "terraform_data" "sender" {
  input = %q
@@ -136,15 +118,6 @@ resource "onpager_delivery_target" "team" {
  enabled = terraform_data.availability.output
 }
 `, fService, on, name, fService)
-		if binding {
-			hcl += fmt.Sprintf(`
-resource "onpager_team_alert_channel" "warning" {
- team_id = %q
- delivery_channel_id = onpager_delivery_target.team.channel_id
- target_id = onpager_delivery_target.team.id
-}
-`, fTeam)
-		}
 		return hcl
 	}
 	checkImport := func(states []*terraform.InstanceState) error {
@@ -163,8 +136,8 @@ resource "onpager_team_alert_channel" "warning" {
 			defer mu.Unlock()
 			want := []string{"disable " + imported, "create " + first, "set false " + first, "set true " + first,
 				"set true " + first, "disable " + first, "create " + second, "disable " + second}
-			if bound != "" || !reflect.DeepEqual(writes, want) || !reflect.DeepEqual(enabled, map[string]bool{imported: false, first: false, second: false}) {
-				return fmt.Errorf("catalog binding %q and target availability %v after %v", bound, enabled, writes)
+			if !reflect.DeepEqual(writes, want) || !reflect.DeepEqual(enabled, map[string]bool{imported: false, first: false, second: false}) {
+				return fmt.Errorf("target availability %v after %v", enabled, writes)
 			}
 			return nil
 		},
@@ -172,18 +145,16 @@ resource "onpager_team_alert_channel" "warning" {
 			{Config: importedConfig + fmt.Sprintf("import {\n to = %s\n id = %q\n}\n", address, imported), Check: resource.ComposeTestCheckFunc(
 				resource.TestCheckResourceAttr(address, "id", imported), resource.TestCheckNoResourceAttr(address, "snapshot_json"))},
 			{Config: importedConfig, PlanOnly: true},
-			{Config: config("primary", false, false), ConfigPlanChecks: replace, Check: resource.ComposeTestCheckFunc(
+			{Config: config("primary", false), ConfigPlanChecks: replace, Check: resource.ComposeTestCheckFunc(
 				resource.TestCheckResourceAttr(address, "id", first), resource.TestCheckResourceAttr(address, "enabled", "false"),
 				resource.TestCheckResourceAttrSet(address, "snapshot_json"))},
 			{ResourceName: address, ImportState: true, ImportStateVerify: true, ImportStateVerifyIgnore: []string{"snapshot_json"}, ImportStateCheck: checkImport},
-			{Config: config("primary", false, false), PlanOnly: true},
-			{Config: config("primary", true, true), Check: resource.ComposeTestCheckFunc(resource.TestCheckResourceAttr(catalog, "id", bindingID),
-				resource.TestCheckResourceAttrPair(catalog, "target_id", address, "id"))},
-			{PreConfig: func() { mu.Lock(); defer mu.Unlock(); enabled[first] = false }, Config: config("primary", true, true),
+			{Config: config("primary", false), PlanOnly: true},
+			{Config: config("primary", true), Check: resource.TestCheckResourceAttr(address, "enabled", "true")},
+			{PreConfig: func() { mu.Lock(); defer mu.Unlock(); enabled[first] = false }, Config: config("primary", true),
 				Check: resource.TestCheckResourceAttr(address, "enabled", "true")},
-			{Config: config("secondary", true, true), ConfigPlanChecks: replace, Check: resource.ComposeTestCheckFunc(
-				resource.TestCheckResourceAttr(address, "id", second), resource.TestCheckResourceAttr(catalog, "target_id", second))},
-			{Config: config("secondary", true, true), PlanOnly: true},
+			{Config: config("secondary", true), ConfigPlanChecks: replace, Check: resource.TestCheckResourceAttr(address, "id", second)},
+			{Config: config("secondary", true), PlanOnly: true},
 		},
 	})
 }

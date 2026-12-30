@@ -18,48 +18,60 @@ description: |-
 {{- end }}
 {{- end }}
 
+When Terraform manages the team channel, set
+`team_channel_id = onpager_team_channel.example.id` to establish the dependency.
+
 {{ .SchemaMarkdown | trimspace }}
 
 ## Import
 
-Import using `service_uuid/binding_uuid`. The binding UUID differs from the
-delivery channel UUID; the API URL's `channel_id` position identifies the
-binding.
+Use `service_uuid/binding_uuid`. The final UUID in
+`/v1/services/{service_id}/alert-channels/{binding_id}` identifies the binding.
+The response field `team_channel_id` identifies the channel it references.
 
 {{- if .HasImportIDConfig }}
 
-Use an `import` block:
+### Import block
 
 {{ tffile .ImportIDConfigFile }}
 {{- end }}
 {{- if .HasImport }}
 
-Or use the CLI:
+### CLI
 
 {{ codefile "shell" .ImportFile }}
 {{- end }}
 
 ## Lifecycle
 
-This resource owns one explicit catalog binding. The delivery catalog must
-already contain a compatible, authorized and enabled channel and target. Use
-explicit channel and target UUIDs; name lookup and target discovery are not
-supported. Unavailable bindings remain managed.
+Creation and changes to `team_channel_id` require an active service, an active
+owning team and an available channel in that team's catalog. Each service can
+select a given team channel once. Import an existing binding to manage it.
+Changing the channel preserves the binding UUID. Changing `service_id`
+replaces the binding.
 
-Changing the delivery channel or target updates the pair in place, preserving
-the binding UUID. This update requires both create and delete grants. Create and
-update require an active owner. Writes have no revision precondition. Refresh
-and import use the exact scoped detail read. Inactive owners do not hide
-retained bindings or prevent authorized cleanup.
+Terraform manages one binding. Avoid managing the entire service channel list
+through another writer. Refresh and import read the binding directly, including
+when the owner is inactive or the channel is unavailable. The provider does
+not discover addresses or send notifications.
 
-Destroy deletes only the binding; the delivery channel and target remain.
-References can block deletion; remove them explicitly. HTTP failures retain
-state. A confirmed `404 not_found` during refresh removes the resource from
-state.
+Update and destroy send the binding's saved ETag. If Control rejects a stale
+revision with HTTP 412, review a new plan. For a lost create or update response,
+the provider retries once with the same idempotency key and precondition.
+If the outcome remains uncertain, use the key from the diagnostic to repeat
+the identical request as the same principal within 24 hours. Verify the
+result before another apply.
+
+Destroy removes only this binding. An uncertain deletion triggers a direct
+read. Only a confirmed `404 not_found` establishes absence on refresh or
+repeated deletion. Authorization and transport failures retain existing state.
+Remove all dependent bindings before changing a team channel's address or
+deleting the channel.
 
 ## Permissions
 
-Requires `service_channel_catalogs.read`, `service_channel_catalogs.create` and
-`service_channel_catalogs.delete` in the owning team, plus access to the
-explicit delivery channel and target. Service accounts require explicit native
-grants.
+Grant `service_channel_catalogs.read` in the owning team for every operation.
+Create also requires `service_channel_catalogs.create` and
+`team_channel_catalogs.read`. Update requires those grants plus
+`service_channel_catalogs.delete`. Destroy requires the service catalog read
+and delete grants. Service accounts need explicit native role assignments.

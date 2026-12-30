@@ -34,7 +34,6 @@ func TestAccProvisionDelivery(t *testing.T) {
 	const team = "onpager_team.responders"
 	const target = "onpager_delivery_target.warning"
 	const contact = "onpager_user_bot_contact.employee"
-	const binding = "onpager_team_alert_channel.warning"
 	parents := routingAccHeader + fmt.Sprintf(`
 variable "initial_password" {
  type = string
@@ -59,11 +58,6 @@ resource "onpager_delivery_target" "warning" {
   ChannelName = %q
  })
 }
-resource "onpager_team_alert_channel" "warning" {
- team_id = onpager_team.responders.id
- delivery_channel_id = onpager_delivery_target.warning.channel_id
- target_id = onpager_delivery_target.warning.id
-}
 resource "onpager_user_bot_contact" "employee" {
  user_id = onpager_user.employee.id
  bot_id = %q
@@ -73,15 +67,15 @@ resource "onpager_user_bot_contact" "employee" {
 }
 `, bot.ID, bot.ID, bot.AddressingScope.Kind, bot.AddressingScope.ID, prefix+"-warning", bot.ID, display, recipient, verified)
 	}
-	var userID, teamID, targetID, contactID, bindingID string
+	var userID, teamID, targetID, contactID string
 	check := func(name string, verified bool) resource.TestCheckFunc {
 		return func(s *terraform.State) error {
 			records := s.RootModule().Resources
 			if userID == "" {
 				userID, teamID = records[user].Primary.ID, records[team].Primary.ID
-				targetID, contactID, bindingID = records[target].Primary.ID, records[contact].Primary.ID, records[binding].Primary.ID
+				targetID, contactID = records[target].Primary.ID, records[contact].Primary.ID
 			} else if userID != records[user].Primary.ID || teamID != records[team].Primary.ID ||
-				targetID != records[target].Primary.ID || contactID != records[contact].Primary.ID || bindingID != records[binding].Primary.ID {
+				targetID != records[target].Primary.ID || contactID != records[contact].Primary.ID {
 				return fmt.Errorf("an in-place update replaced a test resource")
 			}
 			v, err := c.GetDeliveryTarget(t.Context(), targetID)
@@ -90,13 +84,6 @@ resource "onpager_user_bot_contact" "employee" {
 			}
 			if v.ChannelID != bot.ID || !v.Enabled {
 				return fmt.Errorf("target does not reference its enabled fixture channel")
-			}
-			b, err := c.GetChannelBinding(t.Context(), "team_alert", teamID, bindingID)
-			if err != nil {
-				return err
-			}
-			if b.ID == bot.ID || b.TargetID != targetID || b.ChannelID != bot.ID {
-				return fmt.Errorf("team alert catalog does not reference the declared target")
 			}
 			m, err := c.GetUserBotContact(t.Context(), userID, contactID)
 			if err != nil {
@@ -152,9 +139,6 @@ resource "onpager_user_bot_contact" "employee" {
 				}
 				if _, err := c.GetUserBotContact(t.Context(), userID, contactID); !client.IsNotFound(err) {
 					return fmt.Errorf("expected deleted contact to return 404, got %v", err)
-				}
-				if _, err := c.GetChannelBinding(t.Context(), "team_alert", teamID, bindingID); !client.IsNotFound(err) {
-					return fmt.Errorf("expected removed team binding to return 404, got %v", err)
 				}
 				return nil
 			}},

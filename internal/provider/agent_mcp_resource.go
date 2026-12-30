@@ -217,7 +217,7 @@ func (r *agentMCPServerResource) save(ctx context.Context, prior *agentMCPServer
 	m.Token, m.TokenVersion = types.StringNull(), cfg.TokenVersion
 	m.HasToken = types.BoolValue(false)
 	if prior == nil {
-		m.ID = types.StringValue(newAgentID())
+		m.ID = types.StringValue(newRequestID())
 	} else {
 		if !m.Name.Equal(prior.Name) || prior.Revision.ValueInt64() <= 0 || prior.HasToken.IsNull() || prior.HasToken.IsUnknown() {
 			diags.AddError("Invalid MCP server update", "A name change requires replacement. Refresh the server to obtain its current revision and token status before updating.")

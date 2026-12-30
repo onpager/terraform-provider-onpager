@@ -31,39 +31,48 @@ func (*handoverResource) Metadata(_ context.Context, req resource.MetadataReques
 	resp.TypeName = req.ProviderTypeName + "_schedule_handover"
 }
 func (*handoverResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
-	team := uuidAttribute("Immutable owning team UUID, required without a default. Changing it replaces this settings slot.")
-	schedule := uuidAttribute("Immutable schedule UUID belonging to team_id, required without a default. Changing it replaces this settings slot.")
+	attrs := scheduleSectionAttributes()
+	attrs["enabled"] = schema.BoolAttribute{Required: true, MarkdownDescription: "Broadcast future on-call changes. Enabling requires at least one selected team channel. Disabling preserves the configured selection. Destroy clears the selection even for an inactive team or disabled schedule."}
+	attrs["revision"] = schema.Int64Attribute{Computed: true, MarkdownDescription: "Independent handover settings revision sent in the PUT body. An unwritten section has revision 0. A stale write returns HTTP 409 and requires a fresh plan."}
+	resp.Schema = schema.Schema{MarkdownDescription: "Manage handover notifications to selected team channels when a schedule's on-call roster changes.", Attributes: attrs}
+}
+
+func scheduleSectionAttributes() map[string]schema.Attribute {
+	team := uuidAttribute("Owning team UUID. Changing it replaces the resource.")
+	schedule := uuidAttribute("Schedule UUID belonging to this team. Changing it replaces the resource.")
 	team.PlanModifiers = []planmodifier.String{stringplanmodifier.RequiresReplace()}
 	schedule.PlanModifiers = []planmodifier.String{stringplanmodifier.RequiresReplace()}
-	resp.Schema = schema.Schema{MarkdownDescription: "Manage one schedule's handover notification settings and selected on-call catalog bindings.", Attributes: map[string]schema.Attribute{
-		"id":      schema.StringAttribute{Computed: true, MarkdownDescription: "Stable scoped identity `team_id/schedule_id`, also used for import.", PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()}},
-		"team_id": team, "schedule_id": schedule,
-		"enabled":            schema.BoolAttribute{Required: true, MarkdownDescription: "Whether future observed on-call changes are broadcast. Required without a default; null is invalid. true requires at least one oncall_channel_ids entry. false retains explicitly selected channels until updated; destroy always clears them. Ordinary changes require an active owner; canonical false plus [] cleanup also works with an inactive owner or disabled schedule."},
-		"oncall_channel_ids": schema.SetAttribute{Required: true, ElementType: types.StringType, MarkdownDescription: "Complete set of 0–100 distinct nonzero canonical lowercase binding UUIDs from the owning team's on-call channel catalog. These are catalog binding IDs, not delivery-channel UUIDs. Required without a default; null is invalid and explicit [] clears selections. enabled=true requires a nonempty set. The provider performs no discovery, target lookup, preview or delivery.", Validators: []validator.Set{handoverChannelRule{}}},
-		"revision":           schema.Int64Attribute{Computed: true, MarkdownDescription: "Independent handover-settings revision sent in the PUT body for compare-and-swap, without If-Match. Unwritten settings have revision 0; stored settings have positive revisions. Schedule settings/rotation revisions are never used. Stale writes return HTTP 409 and require a fresh plan."},
-	}}
+	return map[string]schema.Attribute{
+		"id":          schema.StringAttribute{Computed: true, MarkdownDescription: "Stable scoped identity `team_id/schedule_id`, also used for import.", PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()}},
+		"team_id":     team,
+		"schedule_id": schedule,
+		"oncall_channel_ids": schema.SetAttribute{
+			Required: true, ElementType: types.StringType, Validators: []validator.Set{scheduleSelectionRule{}},
+			MarkdownDescription: "Complete set of up to 100 distinct nonzero canonical lowercase team channel UUIDs. Select `onpager_team_channel` entries belonging to this team with `oncall = true`. Required without a default. Null is invalid. An explicit `[]` clears the selection. Disabled selections still block channel removal and address changes.",
+		},
+	}
 }
 
-type handoverChannelRule struct{}
+type scheduleSelectionRule struct{}
 
-func (handoverChannelRule) Description(context.Context) string {
-	return "At most 100 nonzero canonical lowercase on-call catalog binding UUIDs."
+func (scheduleSelectionRule) Description(context.Context) string {
+	return "Select up to 100 distinct nonzero canonical lowercase UUIDs."
 }
-func (v handoverChannelRule) MarkdownDescription(ctx context.Context) string {
+func (v scheduleSelectionRule) MarkdownDescription(ctx context.Context) string {
 	return v.Description(ctx)
 }
-func (v handoverChannelRule) ValidateSet(ctx context.Context, req validator.SetRequest, resp *validator.SetResponse) {
+func (v scheduleSelectionRule) ValidateSet(ctx context.Context, req validator.SetRequest, resp *validator.SetResponse) {
 	if req.ConfigValue.IsNull() || req.ConfigValue.IsUnknown() {
 		return
 	}
 	if len(req.ConfigValue.Elements()) > 100 {
-		resp.Diagnostics.AddAttributeError(req.Path, "Too many handover channels", v.Description(ctx))
+		resp.Diagnostics.AddAttributeError(req.Path, "Too many selections", v.Description(ctx))
 		return
 	}
 	for _, value := range req.ConfigValue.Elements() {
 		s, ok := value.(types.String)
 		if !ok || s.IsNull() || !s.IsUnknown() && !validID(s.ValueString()) {
-			resp.Diagnostics.AddAttributeError(req.Path, "Invalid handover channel", v.Description(ctx))
+			resp.Diagnostics.AddAttributeError(req.Path, "Invalid selection", v.Description(ctx))
 			return
 		}
 	}
@@ -72,9 +81,13 @@ func handoverID(v handoverModel) string {
 	return v.TeamID.ValueString() + "/" + v.ScheduleID.ValueString()
 }
 func handoverIdentity(v handoverModel) diag.Diagnostics {
+	return scheduleSectionIdentity(v.ID, v.TeamID, v.ScheduleID)
+}
+
+func scheduleSectionIdentity(id, team, schedule types.String) diag.Diagnostics {
 	var d diag.Diagnostics
-	if v.TeamID.IsNull() || v.TeamID.IsUnknown() || !validID(v.TeamID.ValueString()) || v.ScheduleID.IsNull() || v.ScheduleID.IsUnknown() || !validID(v.ScheduleID.ValueString()) || !v.ID.IsNull() && !v.ID.IsUnknown() && v.ID.ValueString() != handoverID(v) {
-		d.AddError("Invalid handover identity", "Use known canonical lowercase team and schedule UUIDs matching the saved team_id/schedule_id identity.")
+	if !validID(team.ValueString()) || !validID(schedule.ValueString()) || !id.IsNull() && !id.IsUnknown() && id.ValueString() != team.ValueString()+"/"+schedule.ValueString() {
+		d.AddError("Invalid schedule settings identity", "Use known canonical lowercase team and schedule UUIDs matching the saved team_id/schedule_id identity.")
 	}
 	return d
 }
@@ -86,19 +99,19 @@ func handoverInput(v handoverModel) (client.ScheduleHandover, diag.Diagnostics) 
 		return out, d
 	}
 	if len(v.Channels.Elements()) > 100 {
-		d.AddError("Too many handover channels", "Select at most 100 catalog binding UUIDs.")
+		d.AddError("Too many handover channels", "Select at most 100 team channel UUIDs.")
 		return out, d
 	}
 	for _, value := range v.Channels.Elements() {
 		s, ok := value.(types.String)
 		if !ok || s.IsUnknown() || s.IsNull() || !validID(s.ValueString()) {
-			d.AddError("Invalid handover channel", "Every selected channel must be a known nonzero canonical lowercase catalog binding UUID.")
+			d.AddError("Invalid handover channel", "Every selected channel must be a known nonzero canonical lowercase team channel UUID.")
 			return out, d
 		}
 		out.OncallChannelIDs = append(out.OncallChannelIDs, s.ValueString())
 	}
 	if out.Enabled && len(out.OncallChannelIDs) == 0 {
-		d.AddError("Missing handover channels", "enabled=true requires at least one explicit oncall_channel_ids binding.")
+		d.AddError("Missing handover channels", "enabled=true requires at least one explicit team channel UUID in oncall_channel_ids.")
 	}
 	return out, d
 }
@@ -109,7 +122,7 @@ func (*handoverResource) ValidateConfig(ctx context.Context, req resource.Valida
 		return
 	}
 	if v.Enabled.ValueBool() && len(v.Channels.Elements()) == 0 {
-		resp.Diagnostics.AddAttributeError(path.Root("oncall_channel_ids"), "Missing handover channels", "enabled=true requires at least one explicit on-call catalog binding UUID.")
+		resp.Diagnostics.AddAttributeError(path.Root("oncall_channel_ids"), "Missing handover channels", "enabled=true requires at least one explicit on-call team channel UUID.")
 	}
 }
 func handoverSave(ctx context.Context, state *tfsdk.State, p handoverModel, v client.ScheduleHandover, partial bool) diag.Diagnostics {
@@ -138,6 +151,10 @@ func (r *handoverResource) Create(ctx context.Context, req resource.CreateReques
 	before, err := r.client.GetScheduleHandover(ctx, p.TeamID.ValueString(), p.ScheduleID.ValueString())
 	if err != nil {
 		apiDiagnostic(&resp.Diagnostics, "read current OnPager handover settings", err)
+		return
+	}
+	if len(before.OncallChannelIDs) > 0 {
+		resp.Diagnostics.AddError("Handover settings require import", "This schedule already has selected team channels. Import team_id/schedule_id before applying, even when handover is disabled.")
 		return
 	}
 	input.Revision = before.Revision

@@ -391,11 +391,21 @@ Additional fixtures and opt-in coverage:
   explicitly skipped when an origin is configured. They verify POST's default
   enabled state, PUT's required flag and atomic rejection of enabling, without
   accepting an enabled synthetic fixture or changing deployment settings.
-- Catalog bindings require `ONPAGER_ACC_DELIVERY_CHANNEL_ID`,
-  `ONPAGER_ACC_DELIVERY_TARGET_ID` and `ONPAGER_ACC_DELIVERY_TARGET_ALT_ID`.
-  The channel must be enabled, globally available and conversation-capable;
-  targets must be distinct and belong to that channel. Populated handover-channel
-  tests use the same fixtures. Tests do not discover targets.
+- Channel tests require an active, disposable `ONPAGER_ACC_CHANNEL_TEAM_ID`.
+  For `TestAccServiceAlertChannel` supply two available channels from that team
+  as `ONPAGER_ACC_TEAM_CHANNEL_ID` and `ONPAGER_ACC_TEAM_CHANNEL_ID_2`.
+  For `TestAccScheduleHandoverChannels` set `ONPAGER_ACC_ONCALL_TEAM_CHANNEL_ID`
+  to a channel with on-call enabled. These tests only reference those channels.
+- `TestAccTeamChannel` requires two unused, distinct addresses in
+  `ONPAGER_ACC_TEAM_CHANNEL_ADDRESS` and `ONPAGER_ACC_TEAM_CHANNEL_ADDRESS_2`.
+  Each contains the JSON object for `address` in the
+  [team channel schema](docs/resources/team_channel.md). Use a running test bot
+  and controlled destinations. OnPager verifies bot access during the test.
+  The test creates a channel, changes its address, binds a new service and
+  selects it on a disabled schedule. Grant team, service and on-call catalog
+  permissions, including registration, and service and schedule management
+  rights. Run sequentially with PAT and service account credentials.
+- `ONPAGER_ACC_DELIVERY_CHANNEL_ID` selects a known channel for the data source.
 - Data-source user selectors can use `ONPAGER_ACC_DS_USER_ID`,
   `ONPAGER_ACC_DS_LOCAL_LOGIN` and `ONPAGER_ACC_DS_EMAIL`; all must identify the
   same existing user. Without the first, the user UUID falls back to

@@ -149,33 +149,27 @@ resource "onpager_schedule_override" "temporary" {
   ends_at     = var.temporary_override.ends_at
 }
 
-resource "onpager_team_alert_channel" "primary" {
-  count               = var.notification_target == null ? 0 : 1
-  team_id             = onpager_team.operations.id
-  delivery_channel_id = var.notification_target.delivery_channel_id
-  target_id           = var.notification_target.target_id
+resource "onpager_team_channel" "primary" {
+  count   = var.team_channel == null ? 0 : 1
+  team_id = onpager_team.operations.id
+  address = var.team_channel.address
+  label   = var.team_channel.label
+  alerts  = true
+  oncall  = true
 }
 
 resource "onpager_service_alert_channel" "primary" {
-  count               = var.notification_target == null ? 0 : 1
-  service_id          = onpager_service.api.id
-  delivery_channel_id = var.notification_target.delivery_channel_id
-  target_id           = var.notification_target.target_id
-}
-
-resource "onpager_team_oncall_channel" "primary" {
-  count               = var.notification_target == null ? 0 : 1
-  team_id             = onpager_team.operations.id
-  delivery_channel_id = var.notification_target.delivery_channel_id
-  target_id           = var.notification_target.target_id
+  count           = var.team_channel == null ? 0 : 1
+  service_id      = onpager_service.api.id
+  team_channel_id = onpager_team_channel.primary[0].id
 }
 
 resource "onpager_schedule_handover" "primary" {
-  count              = var.notification_target == null ? 0 : 1
+  count              = var.team_channel == null ? 0 : 1
   team_id            = onpager_team.operations.id
   schedule_id        = onpager_schedule.primary.id
   enabled            = true
-  oncall_channel_ids = [onpager_team_oncall_channel.primary[0].id]
+  oncall_channel_ids = [onpager_team_channel.primary[0].id]
 }
 
 # Saves configuration only; it never starts an escalation run.
@@ -186,11 +180,11 @@ resource "onpager_escalation_chain" "primary" {
   steps = concat([
     { kind = "notify_oncall", schedule_id = onpager_schedule.primary.id },
     { kind = "wait", wait_seconds = 60 },
-    ], var.notification_target == null ? [] : [
+    ], var.team_channel == null ? [] : [
     { kind = "notify_channel", channel_sources = ["service", "team"] }
   ], [{ kind = "repeat" }])
 
-  depends_on = [onpager_schedule_rotation.primary, onpager_schedule_override.temporary, onpager_team_alert_channel.primary, onpager_service_alert_channel.primary]
+  depends_on = [onpager_schedule_rotation.primary, onpager_schedule_override.temporary, onpager_team_channel.primary, onpager_service_alert_channel.primary]
 }
 
 resource "onpager_escalation_rule" "primary" {

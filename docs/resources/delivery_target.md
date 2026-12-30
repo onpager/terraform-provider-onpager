@@ -23,11 +23,6 @@ variable "pachca_account_id" {
   description = "The bot's addressing_scope_id in Pachca."
 }
 
-variable "team_id" {
-  type        = string
-  description = "UUID of the team receiving the alerts."
-}
-
 resource "onpager_delivery_target" "ops_alerts" {
   channel_id = var.pachca_bot_id
   snapshot_json = jsonencode({
@@ -36,25 +31,6 @@ resource "onpager_delivery_target" "ops_alerts" {
     Kind        = "conversation"
     ChannelName = "ops-alerts"
   })
-}
-
-resource "onpager_team_alert_channel" "ops_alerts" {
-  team_id             = var.team_id
-  delivery_channel_id = onpager_delivery_target.ops_alerts.channel_id
-  target_id           = onpager_delivery_target.ops_alerts.id
-}
-
-resource "onpager_escalation_chain" "team_channels" {
-  team_id = onpager_team_alert_channel.ops_alerts.team_id
-  name    = "Notify team channels"
-  steps   = [{ kind = "notify_channel", channel_sources = ["team"] }]
-}
-
-resource "onpager_escalation_rule" "warning" {
-  team_id    = var.team_id
-  name       = "Warning alerts"
-  cel_source = "severity == \"warning\""
-  chain_id   = onpager_escalation_chain.team_channels.id
 }
 ```
 
@@ -76,14 +52,12 @@ resource "onpager_escalation_rule" "warning" {
 - `id` (String) Stable nonzero canonical lowercase OnPager UUID.
 - `kind` (String) Delivery provider kind reported by the channel, such as bot or zvonok.
 
-## Routing to a chat
+## Destination snapshots
 
-The example creates the `ops-alerts` destination in an enabled Pachca bot's
-addressing scope. The team alert catalog binds its UUID to the team. For alerts
-already routed to that team, the warning rule selects a chain that notifies
-the team's alert channels. Other enabled bindings in that catalog also
-participate. If the team already has a warning rule and chain, use the target
-and binding with the existing routing configuration.
+This resource owns a standalone delivery target. Team alert routing,
+service bindings and schedule selections use a
+[team channel](team_channel.md) with its own address and UUID.
+Do not pre-create a delivery target for a team channel.
 
 The JSON object follows the selected channel's API contract. For a Pachca
 conversation, use the OnPager bot UUID, its Pachca account ID and the chat

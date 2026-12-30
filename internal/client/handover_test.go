@@ -76,3 +76,20 @@ func TestHandoverErrorsRetainStatusWithoutReplayOrSecrets(t *testing.T) {
 		}
 	}
 }
+
+func TestHandoverRejectsAmbiguousSelectionAndForeignRevision(t *testing.T) {
+	c := fixtureClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			io.WriteString(w, `{"enabled":false,"oncall_channel_ids":["`+teamID+`"],"oncall_channel_ids":[],"revision":7}`)
+			return
+		}
+		io.WriteString(w, `{"enabled":false,"oncall_channel_ids":[],"revision":98}`)
+	})
+	if _, err := c.GetScheduleHandover(t.Context(), teamID, serviceID); err == nil {
+		t.Error("duplicate key concealed an existing selection")
+	}
+	v, err := c.PutScheduleHandover(t.Context(), teamID, serviceID, client.ScheduleHandover{Revision: 7})
+	if err == nil || !v.Committed || v.Revision != 0 {
+		t.Errorf("unrelated revision adopted after a successful write: %+v %v", v, err)
+	}
+}

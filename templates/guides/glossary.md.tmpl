@@ -35,8 +35,9 @@ page_title: "Glossary"
 | Bot | Managed messenger connection, configuration and credential set. Its UUID is also its owned delivery-channel UUID. |
 | Voice provider | Managed voice connection and campaigns, currently Zvonok. Its UUID is also its owned delivery-channel UUID. |
 | Outgoing webhook | Shared HTTP request definition with named secrets and, for notification use, recipient fields. It does not enroll a user's personal contact. |
-| Delivery target | A destination associated with a delivery channel. Channel/target UUIDs must be known when configuring bindings. |
-| Catalog binding | One explicit association between an owner and a delivery channel/target. A binding resource does not own the entire catalog. |
+| Delivery target | A destination snapshot associated with a delivery channel. |
+| Team channel | A shared messenger address in one team. Its UUID can be used by services and schedules. |
+| Service alert binding | An association between a service and a team channel. The binding has its own UUID and revision. |
 | Escalation chain | Ordered escalation steps and their delegation/calendar configuration. |
 | Escalation rule | A published condition and its chain-selection configuration. |
 | Schedule | On-call settings and references. Primary rotations and overrides are independent child resources. |

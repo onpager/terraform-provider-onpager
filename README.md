@@ -91,6 +91,11 @@ publish exact-importance fanout or chain snapshots, while
 per-team pending-request limits. Their destroy operations clear only the owned
 setting or override.
 
+Register a shared address with a [team channel](docs/resources/team_channel.md).
+Use its UUID in a [service binding](docs/resources/service_alert_channel.md),
+[schedule handover](docs/resources/schedule_handover.md) or
+[schedule summaries](docs/resources/schedule_notifications.md).
+
 ## Development
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for tool requirements, local provider

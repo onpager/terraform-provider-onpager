@@ -119,9 +119,9 @@ resource "onpager_escalation_chain" "main" {
 					team = s.RootModule().Resources["onpager_team.main"].Primary.ID
 					service = s.RootModule().Resources["onpager_service.main"].Primary.ID
 					originalChain = s.RootModule().Resources["onpager_escalation_chain.main"].Primary.ID
-					// Recheck the previously reported route-level 404 without
-					// configuring channels or sending notifications.
-					response, err := c.Do(t.Context(), http.MethodGet, "/v1/teams/"+team+"/oncall-channels?limit=100", nil)
+					// Exercise the on-call view of the unified team catalog
+					// without configuring channels or sending notifications.
+					response, err := c.Do(t.Context(), http.MethodGet, "/v1/teams/"+team+"/channels?purpose=oncall&limit=100", nil)
 					if err != nil {
 						return err
 					}

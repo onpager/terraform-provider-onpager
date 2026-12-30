@@ -20,14 +20,12 @@ description: |-
 
 {{ .SchemaMarkdown | trimspace }}
 
-## Routing to a chat
+## Destination snapshots
 
-The example creates the `ops-alerts` destination in an enabled Pachca bot's
-addressing scope. The team alert catalog binds its UUID to the team. For alerts
-already routed to that team, the warning rule selects a chain that notifies
-the team's alert channels. Other enabled bindings in that catalog also
-participate. If the team already has a warning rule and chain, use the target
-and binding with the existing routing configuration.
+This resource owns a standalone delivery target. Team alert routing,
+service bindings and schedule selections use a
+[team channel](team_channel.md) with its own address and UUID.
+Do not pre-create a delivery target for a team channel.
 
 The JSON object follows the selected channel's API contract. For a Pachca
 conversation, use the OnPager bot UUID, its Pachca account ID and the chat

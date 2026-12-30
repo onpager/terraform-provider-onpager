@@ -20,7 +20,9 @@ outside Terraform remain untouched by parent settings updates.
 | Schedule settings | Disable and retain history |
 | Primary rotations and overrides | Retire the exact declaration. The current primary shift finishes normally. An active override ends at the next whole second. History is preserved. |
 | Production calendar years | Remove the manual layer only. Underlying source dates remain. |
-| Channel catalog bindings and calendar entries | Delete only the managed binding/entry |
+| Team channels | Delete the channel after removing all service and schedule references, including disabled selections |
+| Service alert bindings and calendar entries | Delete only the managed binding or entry |
+| Schedule notifications | Disable summaries, clear channel and reviewer selections and reset coverage to rotations while the team is active |
 | Delivery targets | Disable the target. Its canonical address stays reserved and its UUID can be imported for reactivation. |
 | User bot, phone and webhook contacts | Delete the owned method, including a completed template draft. Dependent policy steps retain their positions with a null method reference. A replacement gets a new method UUID. |
 | Integrations | Hide and revoke credentials, retaining alerts and historical links |

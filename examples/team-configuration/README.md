@@ -43,7 +43,7 @@ Every optional input defaults to `null`.
 
 | Input | Object fields or type | Effect when set |
 | --- | --- | --- |
-| `notification_target` | `delivery_channel_id`, `target_id` strings | Creates explicit team alert, service alert and team on-call catalog bindings, enables schedule handover notifications, and adds a channel step to the chain. Supply an existing conversation-capable channel and target; the provider performs no discovery. |
+| `team_channel` | `address` object and optional `label` | Registers one shared team channel, binds it to the service, selects it for handover and adds a channel step to the chain. Supply an enabled bot UUID, its addressing scope, the chat ID and kind. Use a label and topic ID for a numbered forum topic. |
 | `oidc_group` | `provider_slug`, `issuer`, `client_id`, `external_key` strings | Creates a local OIDC group mapping for the declared group. The identity provider must already be configured. |
 | `onpager_timezone` | `string` | Sends an explicit IANA request timezone. Null sends no override; the backend uses the user profile or UTC for a service account. |
 | `team_alert_template` | `delivery_provider`, `language`, `format`, `body` strings | Creates a team `alert_direct` notification-template override for explicit `ru` or `en`. Each language inherits separately. Zvonok requires `plain` format. Null leaves inheritance unchanged. |

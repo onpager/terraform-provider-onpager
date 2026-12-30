@@ -54,9 +54,10 @@ and case-sensitive. Role/group keys are stable tenant identifiers.
 Configure shared transports with [bots](../resources/bot.md),
 [voice providers](../resources/voice_provider.md) and
 [outgoing webhooks](../resources/outgoing_webhook.md). Bot and voice UUIDs are
-also their managed delivery-channel UUIDs. Use explicit channel and destination
-UUIDs for catalog bindings. Terraform does not discover destinations or enroll
-personal contacts.
+also their managed delivery-channel UUIDs. Register a shared address
+with [onpager_team_channel](../resources/team_channel.md). Reference its
+`id` in service alert bindings, schedule handover or schedule summaries.
+Terraform does not discover destinations or enroll personal contacts.
 
 Use `enabled = false` to stage a connection before runtime activation. Disabled
 creation still requires valid public settings and all required credentials.
@@ -80,8 +81,8 @@ It uses the standard Terraform root configuration layout:
 
 Required inputs are `team_name`, `service_name`, `operator_user_id`,
 `rotation_starts_at` and `iam_key_prefix`. The example README defines optional
-OIDC mapping, template override, delivery target, request timezone and temporary
-schedule override inputs. Existing user/channel/target prerequisites are explicit.
+OIDC mapping, template override, team channel, request timezone and temporary
+schedule override inputs. The example lists user and bot prerequisites.
 
 ## Apply and state
 

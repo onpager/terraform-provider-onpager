@@ -132,7 +132,7 @@ func (r *agentScenarioResource) Create(ctx context.Context, req resource.CreateR
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	v.ID, v.Revision = types.StringValue(newAgentID()), types.Int64Value(0)
+	v.ID, v.Revision = types.StringValue(newRequestID()), types.Int64Value(0)
 	r.publish(ctx, v, &resp.State, &resp.Diagnostics)
 }
 

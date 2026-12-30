@@ -13,7 +13,6 @@ import (
 
 const routingOwner = "11111111-1111-4111-8111-111111111111"
 const routingID = "22222222-2222-4222-8222-222222222222"
-const routingChannel = "33333333-3333-4333-8333-333333333333"
 const routingTarget = "44444444-4444-4444-8444-444444444444"
 
 func routingClient(t *testing.T, h http.HandlerFunc) *client.Client {
@@ -127,61 +126,6 @@ func TestRoutingRulePublicationAndDirectRead(t *testing.T) {
 		t.Fatal(e)
 	}
 }
-func TestRoutingCatalogBindingUsesBindingIdentity(t *testing.T) {
-	for _, kind := range []string{"team_alert", "service_alert", "team_oncall"} {
-		t.Run(kind, func(t *testing.T) {
-			prefix := "/v1/teams/" + routingOwner + "/alert-channels"
-			if kind == "service_alert" {
-				prefix = "/v1/services/" + routingOwner + "/alert-channels"
-			}
-			if kind == "team_oncall" {
-				prefix = "/v1/teams/" + routingOwner + "/oncall-channels"
-			}
-			c := routingClient(t, func(w http.ResponseWriter, r *http.Request) {
-				if r.Header.Get("If-Match") != "" {
-					t.Error("bindings have no CAS")
-				}
-				want := prefix
-				if r.Method != "POST" {
-					want += "/" + routingID
-				}
-				if r.URL.Path != want {
-					t.Errorf("binding UUID expected in URL: %s", r.URL.Path)
-				}
-				if r.Method == "POST" || r.Method == "PUT" {
-					var b map[string]string
-					json.NewDecoder(r.Body).Decode(&b)
-					if b["channel_id"] != routingChannel || b["target_id"] != routingTarget || len(b) != 2 {
-						t.Errorf("explicit target: %#v", b)
-					}
-				}
-				if r.Method == "DELETE" {
-					w.WriteHeader(204)
-					return
-				}
-				fmt.Fprintf(w, `{"id":%q,"channel_id":%q,"target_id":%q,"unavailable":true}`, routingID, routingChannel, routingTarget)
-			})
-			in := client.ChannelBindingInput{ChannelID: routingChannel, TargetID: routingTarget}
-			a, e := c.CreateChannelBinding(t.Context(), kind, routingOwner, in)
-			if e != nil || a.ID != routingID {
-				t.Fatalf("%#v %v", a, e)
-			}
-			a, e = c.GetChannelBinding(t.Context(), kind, routingOwner, routingID)
-			if e != nil || !a.Unavailable {
-				t.Fatalf("%#v %v", a, e)
-			}
-			if kind != "team_oncall" {
-				a, e = c.UpdateChannelBinding(t.Context(), kind, routingOwner, routingID, in)
-				if e != nil || a.ID != routingID {
-					t.Fatalf("%#v %v", a, e)
-				}
-			}
-			if e = c.DeleteChannelBinding(t.Context(), kind, routingOwner, routingID); e != nil {
-				t.Fatal(e)
-			}
-		})
-	}
-}
 func TestRoutingRejectsUnexpectedIdentityAndRetainsHTTPFailures(t *testing.T) {
 	c := routingClient(t, func(w http.ResponseWriter, r *http.Request) {
 		io.WriteString(w, `{"target_kind":"team","target_id":"`+routingID+`","cel_source":"true","revision":1}`)
@@ -194,23 +138,13 @@ func TestRoutingRejectsUnexpectedIdentityAndRetainsHTTPFailures(t *testing.T) {
 			w.WriteHeader(status)
 			io.WriteString(w, `{"error":{"code":"not_found"}}`)
 		})
-		_, e := c.GetChannelBinding(t.Context(), "team_alert", routingOwner, routingID)
+		_, e := c.GetAlertFilter(t.Context(), "team", routingOwner)
 		if e == nil || client.IsNotFound(e) != (status == 404) {
 			t.Fatalf("status %d: %v", status, e)
 		}
 	}
 }
 
-func TestRoutingOncallBindingUpdateIsNeverEmulated(t *testing.T) {
-	calls := 0
-	c := routingClient(t, func(http.ResponseWriter, *http.Request) { calls++ })
-	if _, e := c.UpdateChannelBinding(t.Context(), "team_oncall", routingOwner, routingID, client.ChannelBindingInput{ChannelID: routingChannel, TargetID: routingTarget}); e == nil {
-		t.Fatal("unsupported update accepted")
-	}
-	if calls != 0 {
-		t.Fatal("oncall update sent an invented endpoint or implicit delete/create")
-	}
-}
 func TestRoutingRepeatedCleanupOnlyIgnoresConfirmedAbsence(t *testing.T) {
 	for _, status := range []int{403, 404, 500} {
 		c := routingClient(t, func(w http.ResponseWriter, r *http.Request) {
@@ -221,7 +155,7 @@ func TestRoutingRepeatedCleanupOnlyIgnoresConfirmedAbsence(t *testing.T) {
 			}
 			fmt.Fprintf(w, `{"error":{"code":%q}}`, code)
 		})
-		for _, e := range []error{c.DisableAlertFilter(t.Context(), "team", routingOwner), c.DisableEscalationRule(t.Context(), routingOwner, routingID), c.DeleteChannelBinding(t.Context(), "team_alert", routingOwner, routingID)} {
+		for _, e := range []error{c.DisableAlertFilter(t.Context(), "team", routingOwner), c.DisableEscalationRule(t.Context(), routingOwner, routingID)} {
 			if (e == nil) != (status == 404) {
 				t.Fatalf("cleanup status %d: %v", status, e)
 			}

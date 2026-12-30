@@ -245,3 +245,28 @@ func TestHandoverDestroyKeepsSavedCASAfterFreshObservation(t *testing.T) {
 		t.Fatal("stale destroy was retried or succeeded")
 	}
 }
+
+func TestHandoverCreateProtectsSelectedTeamChannels(t *testing.T) {
+	for _, enabled := range []bool{false, true} {
+		r := onpager.NewScheduleHandoverResource()
+		calls := 0
+		s := configuredResource(t, r, func(w http.ResponseWriter, q *http.Request) {
+			calls++
+			if q.Method != http.MethodGet {
+				t.Error("overwrote a selected team channel without import")
+			}
+			fmt.Fprintf(w, `{"enabled":%t,"oncall_channel_ids":["%s"],"revision":7}`, enabled, fOtherTeam)
+		})
+		v := handoverValues()
+		v["id"] = types.StringUnknown()
+		v["revision"] = types.Int64Unknown()
+		v["enabled"] = types.BoolValue(enabled)
+		v["oncall_channel_ids"] = types.SetValueMust(types.StringType, []attr.Value{types.StringValue(fOtherTeam)})
+		p := valueState(t, s, v)
+		resp := resource.CreateResponse{State: tfsdk.State{Schema: s}}
+		r.Create(t.Context(), resource.CreateRequest{Plan: tfsdk.Plan{Schema: s, Raw: p.Raw}}, &resp)
+		if !resp.Diagnostics.HasError() || calls != 1 || !resp.State.Raw.IsNull() {
+			t.Fatalf("adopted existing selection (enabled=%t), calls=%d, diagnostics=%v", enabled, calls, resp.Diagnostics)
+		}
+	}
+}

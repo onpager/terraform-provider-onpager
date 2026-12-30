@@ -90,43 +90,52 @@ resource "onpager_schedule_handover" "main" {
 	}})
 }
 
-// Channel-selection drift needs an explicitly supplied passive conversation
-// target. Handover stays disabled and the delivery fixture is never modified.
+// The supplied channel is only referenced by a new, disabled test schedule.
+// Neither the existing team nor its channel is managed by this test.
 func TestAccScheduleHandoverChannels(t *testing.T) {
 	c, prefix := routingAccSetup(t)
-	channel, target := os.Getenv("ONPAGER_ACC_DELIVERY_CHANNEL_ID"), os.Getenv("ONPAGER_ACC_DELIVERY_TARGET_ID")
-	if channel == "" || target == "" {
-		t.Skip("handover selection update/drift needs explicit passive ONPAGER_ACC_DELIVERY_CHANNEL_ID and ONPAGER_ACC_DELIVERY_TARGET_ID; no target discovery is performed")
+	team, channel := os.Getenv("ONPAGER_ACC_CHANNEL_TEAM_ID"), os.Getenv("ONPAGER_ACC_ONCALL_TEAM_CHANNEL_ID")
+	if team == "" || channel == "" {
+		t.Skip("requires ONPAGER_ACC_CHANNEL_TEAM_ID and ONPAGER_ACC_ONCALL_TEAM_CHANNEL_ID for an on-call channel on a disposable team")
 	}
-	var team, schedule, binding string
-	config := func(selected, active bool) string {
+	var schedule string
+	config := func(selected bool) string {
 		channels := "[]"
 		if selected {
-			channels = "[onpager_team_oncall_channel.handover.id]"
+			channels = fmt.Sprintf("[%q]", channel)
 		}
 		return routingAccHeader + fmt.Sprintf(`
-resource "onpager_team" "handover" {
- name = %q
- active = %t
-}
 resource "onpager_schedule" "handover" {
- team_id = onpager_team.handover.id
+ team_id = %q
  name = %q
- enabled = %t
-}
-resource "onpager_team_oncall_channel" "handover" {
- team_id = onpager_team.handover.id
- delivery_channel_id = %q
- target_id = %q
+ enabled = false
 }
 resource "onpager_schedule_handover" "main" {
- team_id = onpager_team.handover.id
+ team_id = onpager_schedule.handover.team_id
  schedule_id = onpager_schedule.handover.id
  enabled = false
  oncall_channel_ids = %s
- depends_on = [onpager_team_oncall_channel.handover]
 }
-`, prefix+"-handover-channels", active, prefix+"-schedule", active, channel, target, channels)
+resource "onpager_schedule_notifications" "main" {
+ team_id = onpager_schedule.handover.team_id
+ schedule_id = onpager_schedule.handover.id
+ oncall_channel_ids = %s
+ tomorrow = false
+ week = false
+ zone = "UTC"
+ time = "16:30"
+ weekday = 5
+ gaps_only = false
+ coverage = "rotations"
+ minimum = 1
+}
+`, team, prefix+"-handover", channels, channels)
+	}
+	sizes := func(count string) resource.TestCheckFunc {
+		return resource.ComposeTestCheckFunc(
+			resource.TestCheckResourceAttr("onpager_schedule_handover.main", "oncall_channel_ids.#", count),
+			resource.TestCheckResourceAttr("onpager_schedule_notifications.main", "oncall_channel_ids.#", count),
+		)
 	}
 	resource.Test(t, resource.TestCase{ProtoV6ProviderFactories: routingAccFactories(), CheckDestroy: func(*terraform.State) error {
 		v, err := c.GetScheduleHandover(context.Background(), team, schedule)
@@ -136,20 +145,16 @@ resource "onpager_schedule_handover" "main" {
 		if v.Enabled || len(v.OncallChannelIDs) != 0 {
 			return fmt.Errorf("retirement retained handover selections")
 		}
-		if _, err = c.GetChannelBinding(context.Background(), "team_oncall", team, binding); !client.IsNotFound(err) {
-			return fmt.Errorf("test-owned channel binding was not removed: %v", err)
-		}
-		return nil
+		return checkScheduleNotificationsCleared(c, team, schedule)
 	}, Steps: []resource.TestStep{
-		{Config: config(true, true), Check: func(s *terraform.State) error {
-			team = s.RootModule().Resources["onpager_team.handover"].Primary.ID
+		{Config: config(true), Check: func(s *terraform.State) error {
 			schedule = s.RootModule().Resources["onpager_schedule.handover"].Primary.ID
-			binding = s.RootModule().Resources["onpager_team_oncall_channel.handover"].Primary.ID
-			return nil
+			return sizes("1")(s)
 		}},
 		{ResourceName: "onpager_schedule_handover.main", ImportState: true, ImportStateVerify: true},
-		{Config: config(false, true), Check: resource.TestCheckResourceAttr("onpager_schedule_handover.main", "oncall_channel_ids.#", "0")},
-		{Config: config(true, true)},
+		{ResourceName: "onpager_schedule_notifications.main", ImportState: true, ImportStateVerify: true},
+		{Config: config(false), Check: sizes("0")},
+		{Config: config(true), Check: sizes("1")},
 		{PreConfig: func() {
 			v, err := c.GetScheduleHandover(t.Context(), team, schedule)
 			if err != nil {
@@ -158,10 +163,15 @@ resource "onpager_schedule_handover" "main" {
 			if _, err = c.PutScheduleHandover(t.Context(), team, schedule, client.ScheduleHandover{Revision: v.Revision}); err != nil {
 				t.Fatal(err)
 			}
-		}, Config: config(true, true), Check: resource.TestCheckResourceAttr("onpager_schedule_handover.main", "oncall_channel_ids.#", "1")},
-		{Config: config(true, true), PlanOnly: true},
-		{Config: config(true, false)},
-		{ResourceName: "onpager_schedule_handover.main", ImportState: true, ImportStateVerify: true},
-		{Config: config(true, false), PlanOnly: true},
+			n, err := c.GetScheduleNotifications(t.Context(), team, schedule)
+			if err != nil {
+				t.Fatal(err)
+			}
+			n.OncallChannelIDs = []string{}
+			if _, err = c.PutScheduleNotifications(t.Context(), team, schedule, n.Revision, n.ScheduleNotificationsInput); err != nil {
+				t.Fatal(err)
+			}
+		}, Config: config(true), Check: sizes("1")},
+		{Config: config(true), PlanOnly: true},
 	}})
 }

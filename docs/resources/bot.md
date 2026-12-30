@@ -37,8 +37,7 @@ resource "onpager_bot" "example" {
   }
 
   # Telegram discovers addressing_scope_id after an enabled runtime starts.
-  # The bot UUID is also its delivery-channel UUID. Catalog bindings reference
-  # onpager_bot.example.id through their delivery_channel_id attribute.
+  # Use onpager_bot.example.id as address.bot_id in a team channel.
 }
 
 variable "mattermost_credentials" {
@@ -204,10 +203,10 @@ terraform import onpager_bot.example 11111111-1111-4111-8111-111111111111
 ## Lifecycle and delivery channels
 
 The resource owns its complete public settings, team access and explicit secret
-changes. Its UUID is also the delivery-channel UUID. Use that UUID as
-`delivery_channel_id` in existing team/service catalog resources together with an
-explicit existing target UUID. The provider performs no target discovery or
-contact enrollment. Generic delivery-channel writes cannot manage bot channels.
+changes. Its UUID is also the delivery-channel UUID. Use that UUID in
+`address.bot_id` on a [team channel](team_channel.md). Service bindings
+and schedule selections reference the team channel UUID. The provider
+performs no target discovery or personal enrollment. Generic delivery-channel writes cannot manage bot channels.
 
 Messenger, addressing scope and the authenticated bot principal are immutable.
 Changing a configured messenger/scope replaces the bot. Telegram's initially

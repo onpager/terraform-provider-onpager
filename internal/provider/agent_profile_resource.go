@@ -211,7 +211,7 @@ func (r *agentProfileResource) save(ctx context.Context, config tfsdk.Config, pl
 	}
 	m.ID = prior.ID
 	if creating {
-		m.ID = types.StringValue(newAgentID())
+		m.ID = types.StringValue(newRequestID())
 	}
 	m.Secrets = types.MapNull(types.StringType)
 	m.SecretsVersion = cfg.SecretsVersion

@@ -22,8 +22,7 @@ resource "onpager_bot" "example" {
   }
 
   # Telegram discovers addressing_scope_id after an enabled runtime starts.
-  # The bot UUID is also its delivery-channel UUID. Catalog bindings reference
-  # onpager_bot.example.id through their delivery_channel_id attribute.
+  # Use onpager_bot.example.id as address.bot_id in a team channel.
 }
 
 variable "mattermost_credentials" {

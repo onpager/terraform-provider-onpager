@@ -8,15 +8,19 @@ description: |-
 # OnPager Provider
 
 The OnPager provider manages configuration through the Control API. It supports
-teams, services, memberships, integrations, routing, escalation, delivery catalog
-bindings, schedules, work calendars, local users, identity and access configuration,
+teams, services, memberships, integrations, routing, escalation, team channels,
+service bindings, schedules, work calendars, local users, identity and access configuration,
 notification templates, outgoing webhooks, suppression, enrichment and
 [investigation settings](guides/investigations.md).
 [User notification defaults](resources/user_notification_defaults.md) configure
 the tenant template for personal contacts and notification policies. Control
 applies eligible sections when creating users and granting individual access.
-[Delivery targets](resources/delivery_target.md) supply destination UUIDs to
-team and service catalogs. [User bot contacts](resources/user_bot_contact.md)
+[Team channels](resources/team_channel.md) register shared addresses.
+[Service bindings](resources/service_alert_channel.md),
+[handover](resources/schedule_handover.md) and
+[schedule summaries](resources/schedule_notifications.md) reference those UUIDs.
+[Delivery targets](resources/delivery_target.md) manage standalone destinations.
+[User bot contacts](resources/user_bot_contact.md)
 bind personal messenger recipients. [User phone contacts](resources/user_phone_contact.md)
 bind Zvonok.com numbers and [user webhook contacts](resources/user_webhook_contact.md)
 bind recipients on tenant or team notification webhooks. These resources can

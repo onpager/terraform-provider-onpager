@@ -70,6 +70,17 @@ func (c *Client) rawJSONRequest(ctx context.Context, method, route string, input
 }
 
 func (c *Client) rawJSONRequestHeaders(ctx context.Context, method, route string, input any, tag string, responseHeaders *http.Header) ([]byte, int, error) {
+	headers, err := directoryHeaders(method, input)
+	if err != nil {
+		return nil, 0, err
+	}
+	if tag != "" {
+		headers.Set("If-Match", tag)
+	}
+	return c.sendJSON(ctx, method, route, input, headers, responseHeaders)
+}
+
+func (c *Client) sendJSON(ctx context.Context, method, route string, input any, headers http.Header, responseHeaders *http.Header) ([]byte, int, error) {
 	var body io.Reader
 	if input != nil {
 		data, err := json.Marshal(input)
@@ -77,13 +88,6 @@ func (c *Client) rawJSONRequestHeaders(ctx context.Context, method, route string
 			return nil, 0, errors.New("could not encode OnPager request")
 		}
 		body = bytes.NewReader(data)
-	}
-	headers, err := directoryHeaders(method, input)
-	if err != nil {
-		return nil, 0, err
-	}
-	if tag != "" {
-		headers.Set("If-Match", tag)
 	}
 	res, err := c.do(ctx, method, route, body, headers)
 	if err != nil {

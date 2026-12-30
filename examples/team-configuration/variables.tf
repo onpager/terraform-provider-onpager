@@ -7,13 +7,19 @@ variable "iam_key_prefix" {
   }
 }
 
-variable "notification_target" {
+variable "team_channel" {
   type = object({
-    delivery_channel_id = string
-    target_id           = string
+    label = optional(string)
+    address = object({
+      bot_id   = string
+      scope    = object({ kind = string, id = string })
+      chat_id  = string
+      kind     = string
+      topic_id = optional(string)
+    })
   })
   default     = null
-  description = "Optional existing conversation-capable delivery channel/target; no target discovery is performed."
+  description = "Optional shared destination on a running bot visible to the team. A numbered forum topic requires a label."
 }
 
 variable "oidc_group" {
